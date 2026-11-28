@@ -208,6 +208,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.essen() {
     gruppe("Schultermine", "Öffentlicher Kalender der Schule (z. B. aus IServ „Abonnieren“). Leer = aus.") {
         Feld("Kalender-Link (ICS oder webcal)", x.schulKalender, tastatur = KeyboardType.Uri) { v -> e { it.copy(schulKalender = v.trim()) } }
     }
+    gruppe("Fußballplatz", "Termine wie „2. Pause Jahrgang 4 bunt Mädchen“ oder „Fußball fällt aus“. Ohne Kalender (oder an Tagen ohne Eintrag) gilt der Aushang.") {
+        Feld("Fußball-Kalender (ICS)", x.fussballKalender, tastatur = KeyboardType.Uri) { v -> e { it.copy(fussballKalender = v.trim()) } }
+    }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.iserv() {
@@ -284,6 +287,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mitteilungen() {
     gruppe("Chat", "Während der Arbeit (Schultag 6–17 Uhr) kommt jede Nachricht sofort. Sonst ist Ruhe – dann kommt abends eine Zusammenfassung. Der Chat muss einmal geöffnet worden sein.") {
         Schalter("Neue Chat-Nachrichten melden", x.chatMelden) { an -> e { it.copy(chatMelden = an) } }
         if (x.chatMelden) Feld("Zusammenfassung um", x.chatZusammenfassung) { v -> e { it.copy(chatZusammenfassung = v) } }
+    }
+    gruppe("Flurfunk · experimentell", "Liest morgens den Flurfunk-Chat mit: Krankmeldungen, „Wer kann …?“, wer übernimmt und das Foto des Plans stehen dann im Vertretungsplan unter „Flurfunk heute“ – was dich (Kürzel, Name, deine Klassen) betrifft, steht oben. Bleibt alles auf dem Gerät.") {
+        Schalter("Flurfunk für den Vertretungsplan nutzen", x.flurfunk) { an -> e { it.copy(flurfunk = an) } }
+        if (x.flurfunk) { Feld("Name des Chats", x.flurfunkRaum) { v -> e { it.copy(flurfunkRaum = v.trim().ifEmpty { "Flurfunk" }) } }; FlurfunkAuswertung() }
     }
     gruppe("System") {
         val c = LocalContext.current

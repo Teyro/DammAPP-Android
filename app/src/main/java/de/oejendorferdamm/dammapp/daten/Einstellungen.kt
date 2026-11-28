@@ -79,6 +79,11 @@ data class Einstellungen(
     /** Chat-Blasen anderer in ihrer Edupool-Farbe; [eigeneFarben] = von Hand (Name → #rrggbb), geht vor Edupool */
     val chatFarben: Boolean = true,
     val eigeneFarben: Map<String, String> = emptyMap(),
+    /** Fußball-Kalender der Schule (ICS); leer = Aushang */
+    val fussballKalender: String = "",
+    /** Experimentell: Flurfunk-Chat für den Vertretungsplan auswerten; [flurfunkRaum] = Name des Raums */
+    val flurfunk: Boolean = false,
+    val flurfunkRaum: String = "Flurfunk",
     // Startseite
     val kachelReihenfolge: List<String> = emptyList(),
     val kachelAus: List<String> = emptyList(),

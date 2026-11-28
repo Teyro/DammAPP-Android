@@ -30,7 +30,8 @@ fun VertretungSeite(zurueck: () -> Unit) {
     val e = Kern.einstellungen
     val p = Kern.vertretung
     Seite("Vertretung", zurueck, untertitel = p?.datum?.let { Zeit.tag(it) }?.let { Zeit.datumLang(it) }) {
-        if (p == null) { item { FehlerText(Kern.vertretungFehler.ifEmpty { "Noch kein Vertretungsplan geladen." }) }; return@Seite }
+        // morgens oft schneller als der Plan im Ordner
+        if (p == null) { item { FehlerText(Kern.vertretungFehler.ifEmpty { "Noch kein Vertretungsplan geladen." }) }; if (e.flurfunk) item { FlurfunkHeuteKarte() }; return@Seite }
         if (p.datum != null && p.datum != Kern.schulTag.toString()) item {
             Text("⚠️ Für ${Kern.schulTagName} liegt noch kein eigener Plan im Ordner – das ist der nächstliegende.", color = Farben.aufsicht)
         }
@@ -51,6 +52,7 @@ fun VertretungSeite(zurueck: () -> Unit) {
                 p.hinweise.forEach { Text("💬 $it", style = MaterialTheme.typography.bodyMedium) }
             }
         }
+        if (e.flurfunk) item { FlurfunkHeuteKarte() }
         if (p.alleHinweise.isNotEmpty()) item {
             Karte(Icons.Rounded.Campaign, Color(0xFFF9AB00), "Wichtig (für alle)") { p.alleHinweise.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) } }
         }

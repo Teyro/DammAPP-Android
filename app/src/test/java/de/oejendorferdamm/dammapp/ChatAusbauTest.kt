@@ -1,0 +1,116 @@
+package de.oejendorferdamm.dammapp
+
+import de.oejendorferdamm.dammapp.kern.Flurfunk
+import de.oejendorferdamm.dammapp.kern.FussballPlan
+import de.oejendorferdamm.dammapp.kern.Matrix
+import de.oejendorferdamm.dammapp.kern.Zeit
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+class ChatAusbauTest {
+    /** Antwort (ohne Zitat), Reaktion, Bearbeitung, Löschung, Einladung, Direktchat aus m.direct mit Profilbild der Person */
+    @Test fun beziehungenEinladungDirekt() {
+        val j = JSONObject("""{"next_batch":"s1","account_data":{"events":[{"type":"m.direct","content":{"@kim:s":["!d:s"]}}]},
+         "rooms":{"invite":{"!e:s":{"invite_state":{"events":[
+            {"type":"m.room.member","state_key":"@eltern.max:s","sender":"@eltern.max:s","content":{"displayname":"Eltern von Max","membership":"join"}},
+            {"type":"m.room.member","state_key":"@ich:s","sender":"@eltern.max:s","content":{"membership":"invite"}}]}}},
+          "join":{"!d:s":{"timeline":{"prev_batch":"p0","events":[
+            {"type":"m.room.member","state_key":"@kim:s","sender":"@kim:s","content":{"displayname":"Kim","avatar_url":"mxc://s/kim"}},
+            {"type":"m.room.message","event_id":"e1","sender":"@kim:s","origin_server_ts":1700000000000,"content":{"msgtype":"m.text","body":"Hallo"}},
+            {"type":"m.room.message","event_id":"e2","sender":"@ich:s","origin_server_ts":1700000001000,"content":{"msgtype":"m.text","body":"> <@kim:s> Hallo\n\nMoin!","m.relates_to":{"m.in_reply_to":{"event_id":"e1"}}}},
+            {"type":"m.reaction","event_id":"e3","sender":"@ich:s","content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"e1","key":"👍"}}},
+            {"type":"m.reaction","event_id":"e4","sender":"@kim:s","content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"e1","key":"👍"}}},
+            {"type":"m.room.message","event_id":"e5","sender":"@kim:s","origin_server_ts":1700000002000,"content":{"body":"* Hallo du","m.new_content":{"msgtype":"m.text","body":"Hallo du"},"m.relates_to":{"rel_type":"m.replace","event_id":"e1"}}},
+            {"type":"m.room.message","event_id":"e6","sender":"@kim:s","origin_server_ts":1700000003000,"content":{"msgtype":"m.text","body":"weg"}},
+            {"type":"m.room.redaction","event_id":"e7","sender":"@kim:s","redacts":"e6","content":{}},
+            {"type":"m.room.redaction","event_id":"e8","sender":"@kim:s","redacts":"e4","content":{}}]},
+            "ephemeral":{"events":[{"type":"m.typing","content":{"user_ids":["@kim:s","@ich:s"]}}]}}}}}""")
+        val direkt = Matrix.direkt(j)!!
+        val r = Matrix.einarbeiten(j, emptyList(), "@ich:s", direkt).first
+        val d = r.first { it.id == "!d:s" }
+        assertEquals("Kim", d.name)
+        assertEquals("mxc://s/kim", d.bild)
+        assertFalse(d.gruppe)
+        assertEquals("p0", d.vorher)
+        assertEquals(listOf("@kim:s"), d.tippen)
+        assertEquals(listOf("Hallo du", "Moin!"), d.nachrichten.map { it.text })
+        assertTrue(d.nachrichten[0].bearbeitet)
+        assertEquals("e1", d.nachrichten[1].antwortAuf)
+        assertEquals(listOf("👍" to listOf("@ich:s")), d.nachrichten[0].reaktionenGruppiert)
+        val e = r.first { it.id == "!e:s" }
+        assertTrue(e.einladung)
+        assertEquals("Eltern von Max", e.name)
+        val r2 = Matrix.einarbeiten(JSONObject("""{"next_batch":"s2","rooms":{"join":{"!e:s":{"timeline":{"events":[]}}}}}"""), r, "@ich:s").first
+        assertFalse(r2.first { it.id == "!e:s" }.einladung)
+    }
+
+    /** Ältere Nachrichten kommen vorne dazu, Dubletten nicht */
+    @Test fun aelter() {
+        val raum = Matrix.Raum("!a:s", nachrichten = listOf(Matrix.Nachricht("e3", "@a:s", "neu", 3)))
+        val j = JSONObject("""{"end":"x1","chunk":[{"type":"m.room.message","event_id":"e3","sender":"@a:s","origin_server_ts":3,"content":{"body":"neu"}},{"type":"m.room.message","event_id":"e2","sender":"@a:s","origin_server_ts":2,"content":{"body":"zwei"}},{"type":"m.room.message","event_id":"e1","sender":"@b:s","origin_server_ts":1,"content":{"body":"eins"}}],"state":[{"type":"m.room.member","state_key":"@b:s","content":{"displayname":"Bea"}}]}""")
+        val r = Matrix.aelterEinarbeiten(j, raum)
+        assertEquals(listOf("eins", "zwei", "neu"), r.nachrichten.map { it.text })
+        assertEquals("x1", r.vorher)
+        assertEquals("Bea", r.name("@b:s"))
+    }
+}
+
+class FussballPlanTest {
+    @Test fun aushangUndKalender() {
+        val mo = FussballPlan.tag(LocalDate.of(2026, 11, 30), null)
+        assertEquals(4, mo.size)
+        assertEquals("blau", mo[0].platz); assertEquals("Jahrgang 3", mo[0].klassen)
+        assertEquals("VSK + 1", mo[1].klassen)
+        assertTrue(mo[3].maedchen)
+        assertTrue(FussballPlan.tag(LocalDate.of(2026, 11, 29), null).isEmpty())
+        val k = FussballPlan.tag(LocalDate.of(2026, 11, 30), listOf("2. Pause Jahrgang 4 bunt Mädchen", "Jahrgang 1 / VSK blau"))
+        assertEquals(listOf(1, 2), k.map { it.pause })
+        assertEquals("VSK + 1", k[0].klassen); assertEquals("bunt", k[1].platz); assertTrue(k[1].maedchen)
+        assertTrue(FussballPlan.tag(LocalDate.of(2026, 11, 30), listOf("Fußball fällt aus")).isEmpty())
+        assertEquals(0, FussballPlan.jahrgang("VSKb")); assertEquals(3, FussballPlan.jahrgang("3c"))
+    }
+}
+
+class FlurfunkTest {
+    @Test fun regeln() {
+        assertEquals(listOf("2c", "4a", "vsk1"), Flurfunk.klassen("Wer kann in die 2c und 4 a? VSK 1 auch"))
+        assertEquals(listOf(3, 4, 6), Flurfunk.stunden("3./4. Stunde und 6. Std"))
+        assertEquals(listOf(1), Flurfunk.stunden("die ersten Stunde"))
+        assertEquals(listOf(1, 2, 3), Flurfunk.stunden("1.-3. Stunde, 1. Pause"))
+        assertEquals(Flurfunk.Art.KRANK, Flurfunk.art("Bin heute krank, sorry", null))
+        assertEquals(Flurfunk.Art.FRAGE, Flurfunk.art("Kann jemand die 3b in der 2. Stunde nehmen?", null))
+        assertEquals(Flurfunk.Art.VERTRETUNG, Flurfunk.art("Übernehme ich!", null))
+        assertEquals(Flurfunk.Art.PLAN, Flurfunk.art("Neuer Vertretungsplan ist hochgeladen", null))
+        assertNull(Flurfunk.art("Guten Morgen ☀️", null))
+        assertEquals(Flurfunk.Art.PLAN, Flurfunk.art("", Matrix.Anhang("bild", "mxc://s/a", "IMG_1.jpg")))
+        assertTrue(Flurfunk.meins("Sta übernimmt die 1a", listOf("Sta"), emptyList(), emptyList()))
+        assertFalse(Flurfunk.meins("Stadtteilschule", listOf("Sta"), emptyList(), emptyList()))
+        assertTrue(Flurfunk.meins("2B ist heute aufgeteilt", emptyList(), emptyList(), listOf("2b")))
+    }
+
+    @Test fun auswertung() {
+        fun ms(tag: Int, h: Int, m: Int) = LocalDateTime.of(2026, 11, tag, h, m).atZone(Zeit.zone).toInstant().toEpochMilli()
+        val h = listOf(
+            Flurfunk.Hinweis("1", Flurfunk.Art.KRANK, "krank", "A", ms(23, 7, 31)),
+            Flurfunk.Hinweis("2", Flurfunk.Art.PLAN, "", "B", ms(23, 7, 50)),
+            Flurfunk.Hinweis("3", Flurfunk.Art.PLAN, "", "B", ms(23, 8, 20)),
+            Flurfunk.Hinweis("4", Flurfunk.Art.PLAN, "", "B", ms(24, 7, 40), klassen = listOf("2c")),
+            Flurfunk.Hinweis("5", Flurfunk.Art.FRAGE, "2c 3. Std?", "C", ms(24, 7, 45), listOf("2c"), listOf(3), meins = true),
+        )
+        val a = Flurfunk.auswerten(h, 12)
+        assertEquals(2, a.tage)
+        assertEquals("7:50", a.planUm)
+        assertEquals("7:31", a.krankUm)
+        assertEquals(1, a.nachtraege)
+        assertEquals("2c", a.klassen.first().first)
+        assertEquals(1, a.meins)
+        assertTrue(Flurfunk.imFenster(ms(24, 7, 45)))
+        assertFalse(Flurfunk.imFenster(ms(28, 8, 0)))
+    }
+}

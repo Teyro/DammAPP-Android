@@ -77,8 +77,8 @@ fun StartSeite(oeffne: (Bereich) -> Unit) {
             "zahlen" -> item { ZahlenReihe(oeffne) }
             "schultermine" -> if (Kern.schulTermine.isNotEmpty()) item { SchulTermineKarte() }
             "fussball" -> item {
-                Karte(Icons.Rounded.SportsSoccer, Color(0xFF1E8E3E), "Fußballplatz", onClick = { oeffne(Bereich.FUSSBALL) }) {
-                    Text("Pausenbelegung ansehen ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Karte(Icons.Rounded.SportsSoccer, Color(0xFF1E8E3E), "Fußballplatz ${Kern.schulTagName}", onClick = { oeffne(Bereich.FUSSBALL) }) {
+                    FussballTabelle(Kern.fussballHeute)
                 }
             }
             "wetter" -> if (w?.heute != null) item { WetterKarte(w) }

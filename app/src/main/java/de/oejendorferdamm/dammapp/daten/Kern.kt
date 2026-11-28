@@ -42,6 +42,10 @@ object Kern {
     var mensaFehler by mutableStateOf("")
     var obstTage by mutableStateOf<Set<String>>(emptySet())
     var schulTermine by mutableStateOf<List<SchulKalender.Termin>>(emptyList())
+    /** Fußball-Kalender: ISO-Tag → Titel (leer = Aushang) */
+    var fussballTage by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    /** Pausenbelegung der Fußballplätze am Schultag */
+    val fussballHeute get() = FussballPlan.tag(schulTag, fussballTage[schulTag.toString()])
     var termine by mutableStateOf<List<Termin>>(emptyList())
     var abwesend by mutableStateOf<AbwesenheitenStand?>(null)
     var abwesendFehler by mutableStateOf("")
@@ -80,6 +84,7 @@ object Kern {
         statistik = ablage.lies("statistik") ?: VertretungsStatistik()
         untis = ablage.lies("untis"); mensaPlan = ablage.lies("mensa"); obstTage = ablage.lies("obst") ?: emptySet()
         schulTermine = ablage.lies("schultermine") ?: emptyList()
+        fussballTage = ablage.lies("fussball") ?: emptyMap()
         abwesend = ablage.lies("abwesend"); stoerungen = ablage.lies("stoerungen"); aufgaben = ablage.lies("aufgaben")
         zuletzt = ablage.zeit("zuletzt")
         Melder.kanaele(app)
@@ -210,6 +215,7 @@ object Kern {
         val m = async { if (e.mensaBereit && g.mensa.isNotEmpty() && mensaErlaubt) runCatching { Mensa.ladePlan(e.mensaAdresse, e.mensaBenutzer, g.mensa) } else null }
         val o = async { if (e.obstBereit) runCatching { SchulKalender.tage(SchulKalender.rohtext(e.obstKalender)) }.getOrNull() else null }
         val st = async { if (e.schulKalender.isNotEmpty()) runCatching { SchulKalender.termine(SchulKalender.rohtext(e.schulKalender)) }.getOrNull() else null }
+        val fb = async { if (e.fussballKalender.isNotEmpty()) runCatching { FussballPlan.kalender(SchulKalender.rohtext(e.fussballKalender), Zeit.heute().minusDays(7)) }.getOrNull() else null }
         termine = if (e.termine) Kalender.termine(app, 3) else emptyList()
         w.await()?.let { wetter = it; ablage.schreib("wetter", it) }
         f.await()?.let { frei = it; ablage.schreib("frei", it); ablage.zeit("frei", System.currentTimeMillis()) }
@@ -226,6 +232,7 @@ object Kern {
         }
         o.await()?.let { obstTage = it; ablage.schreib("obst", it) }
         st.await()?.let { schulTermine = it; ablage.schreib("schultermine", it) }
+        fb.await()?.let { fussballTage = it; ablage.schreib("fussball", it) } ?: run { if (e.fussballKalender.isEmpty()) fussballTage = emptyMap() }
         moduleLadenIntern(erzwingen)
         untisLaden(erzwingen)
     }

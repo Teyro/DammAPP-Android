@@ -1,20 +1,16 @@
 package de.oejendorferdamm.dammapp.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,18 +19,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.oejendorferdamm.dammapp.daten.Kern
@@ -48,7 +51,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** Zustand des Chats (Matrix/Element der Schule): angemeldet mit den IServ-Zugangsdaten, aktuell per Long-Poll, solange der Chat offen ist */
@@ -56,27 +58,40 @@ object Chat {
     var raeume by mutableStateOf<List<Matrix.Raum>>(emptyList())
     var fehler by mutableStateOf("")
     var laedt by mutableStateOf(false)
+    /** Person → Direktchats („m.direct“, wie Element) */
+    var direkt by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    /** Profile, die der Raum nicht mitliefert (Profilbilder einzelner Personen) */
+    val profile = mutableStateMapOf<String, Matrix.Person>()
+    private val gefragt = HashSet<String>()
     private var matrix: Matrix? = null
     private var weiter = ""
+    private var getipptAm = 0L
     val ich get() = matrix?.ich ?: ""
+    val angemeldet get() = matrix != null
+
+    /** Gemerktes Token oder neu anmelden; null = IServ fehlt (Fehler steht dann in [fehler]) */
+    suspend fun anmelden(): Matrix? {
+        if (matrix == null) Kern.geheim.matrix.split("\t").takeIf { it.size == 2 }?.let { matrix = Matrix(it[1], it[0]) }
+        matrix?.let { return it }
+        val b = Kern.einstellungen.iservBenutzer; val p = Kern.geheim.iserv
+        if (b.isEmpty() || p.isEmpty()) { fehler = "Bitte zuerst IServ in den Einstellungen einrichten – der Chat nutzt dieselbe Anmeldung."; return null }
+        laedt = true
+        val m = withContext(Dispatchers.IO) { Matrix.anmelden(b, p) }
+        matrix = m; Kern.aendereGeheim { it.copy(matrix = m.ich + "\t" + m.token) }
+        return m
+    }
 
     /** läuft, bis der Aufrufer (LaunchedEffect) beendet wird */
     suspend fun schleife() {
-        if (matrix == null) Kern.geheim.matrix.split("\t").takeIf { it.size == 2 }?.let { matrix = Matrix(it[1], it[0]) }
         while (kotlin.coroutines.coroutineContext.isActive) {
             try {
-                var m = matrix
-                if (m == null) {
-                    val b = Kern.einstellungen.iservBenutzer; val p = Kern.geheim.iserv
-                    if (b.isEmpty() || p.isEmpty()) { fehler = "Bitte zuerst IServ in den Einstellungen einrichten – der Chat nutzt dieselbe Anmeldung."; return }
-                    laedt = true
-                    m = withContext(Dispatchers.IO) { Matrix.anmelden(b, p) }
-                    matrix = m; Kern.aendereGeheim { it.copy(matrix = m.ich + "\t" + m.token) }
-                }
+                val m = anmelden() ?: return
                 laedt = raeume.isEmpty()
                 val j = withContext(Dispatchers.IO) { m.sync(weiter, if (weiter.isEmpty()) 0 else 25_000) }
-                val (r, w) = Matrix.einarbeiten(j, raeume)
+                Matrix.direkt(j)?.let { direkt = it }
+                val (r, w) = Matrix.einarbeiten(j, raeume, m.ich, direkt)
                 raeume = r; weiter = w; fehler = ""; laedt = false
+                profileNachladen(m)
             } catch (e: Matrix.AnmeldeFehler) {
                 if (matrix == null) { fehler = e.message ?: ""; laedt = false; return }
                 matrix = null; weiter = ""; Kern.aendereGeheim { it.copy(matrix = "") } // Token abgelaufen → neu anmelden
@@ -86,6 +101,24 @@ object Chat {
             }
         }
     }
+
+    /** Profilbild/Name für Personen holen, die der Raum ohne Bild liefert (Direktchats, Absender in Gruppen) */
+    private suspend fun profileNachladen(m: Matrix) {
+        val ids = HashSet<String>()
+        for (r in raeume) {
+            if (r.gegenueber.isNotEmpty()) ids.add(r.gegenueber)
+            if (r.einlader.isNotEmpty()) ids.add(r.einlader)
+            r.nachrichten.takeLast(40).forEach { if (it.absender != m.ich) ids.add(it.absender) }
+        }
+        val fehlen = ids.filter { id -> id !in gefragt && raeume.none { it.bilder[id].orEmpty().isNotEmpty() } }.take(60)
+        gefragt.addAll(fehlen)
+        for (id in fehlen) withContext(Dispatchers.IO) { m.profil(id) }?.let { profile[id] = it }
+    }
+
+    fun bild(von: String, r: Matrix.Raum) = r.bilder[von].orEmpty().ifEmpty { profile[von]?.bild.orEmpty() }
+    fun name(von: String, r: Matrix.Raum) = r.namen[von] ?: profile[von]?.name ?: Matrix.lokal(von)
+    fun listenName(r: Matrix.Raum) = if (r.titel.isEmpty() && r.gegenueber.isNotEmpty()) name(r.gegenueber, r) else r.name
+    fun listenBild(r: Matrix.Raum): String = r.avatar.ifEmpty { r.gegenueber.ifEmpty { r.einlader }.let { if (it.isEmpty()) "" else bild(it, r) } }
 
     private val bilder = android.util.LruCache<String, ImageBitmap>(80)
 
@@ -111,9 +144,70 @@ object Chat {
         }.onFailure { fehler = it.message ?: "Anhang lässt sich nicht öffnen" }
     }
 
-    suspend fun senden(raum: String, text: String) {
+    private suspend fun versuch(f: (Matrix) -> Unit) {
         val m = matrix ?: return
-        runCatching { withContext(Dispatchers.IO) { m.senden(raum, text) } }.onFailure { fehler = it.message ?: "" }
+        runCatching { withContext(Dispatchers.IO) { f(m) } }.onFailure { fehler = it.message ?: "" }
+    }
+
+    suspend fun senden(raum: String, text: String, antwortAuf: String = "") = versuch { it.senden(raum, text, antwortAuf) }
+    suspend fun bearbeiten(raum: String, n: Matrix.Nachricht, text: String) = versuch { it.bearbeiten(raum, n.id, text) }
+    suspend fun loeschen(raum: String, n: Matrix.Nachricht) = versuch { it.loeschen(raum, n.id) }
+
+    /** Reaktion an/aus (eigene gleiche Reaktion wird zurückgenommen) */
+    suspend fun reagieren(raum: String, n: Matrix.Nachricht, emoji: String) {
+        val alt = n.reaktionen.firstOrNull { it.absender == ich && it.emoji == emoji }
+        versuch { if (alt != null) it.loeschen(raum, alt.id) else it.reagieren(raum, n.id, emoji) }
+    }
+
+    /** „tippt …“ höchstens alle 4 Sekunden senden */
+    suspend fun tippt(raum: String, an: Boolean) {
+        val m = matrix ?: return
+        if (an && System.currentTimeMillis() - getipptAm < 4000) return
+        getipptAm = if (an) System.currentTimeMillis() else 0
+        withContext(Dispatchers.IO) { m.tippt(raum, an) }
+    }
+
+    /** Foto/Video/Datei vom Gerät senden */
+    suspend fun anhangSenden(c: android.content.Context, raum: String, uri: Uri) {
+        val cr = c.contentResolver
+        val name = runCatching { cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: "Anhang"
+        val typ = cr.getType(uri) ?: "application/octet-stream"
+        versuch { m ->
+            val d = cr.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Datei nicht lesbar")
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (typ.startsWith("image/")) android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size, o)
+            m.anhangSenden(raum, d, name, typ, o.outWidth.coerceAtLeast(0), o.outHeight.coerceAtLeast(0))
+        }
+    }
+
+    /** Ältere Nachrichten vorne anhängen */
+    suspend fun aelterLaden(raum: String) {
+        val m = matrix ?: return
+        val r = raeume.firstOrNull { it.id == raum } ?: return
+        if (r.vorher.isEmpty()) return
+        runCatching { withContext(Dispatchers.IO) { m.aelter(raum, r.vorher) } }
+            .onSuccess { j -> raeume = raeume.map { if (it.id == raum) Matrix.aelterEinarbeiten(j, it) else it } }
+            .onFailure { fehler = it.message ?: "" }
+    }
+
+    suspend fun annehmen(r: Matrix.Raum) = versuch { it.beitreten(r.id) }
+    suspend fun ablehnen(r: Matrix.Raum) { versuch { it.verlassen(r.id) }; raeume = raeume.filter { it.id != r.id } }
+
+    suspend fun personen(text: String): List<Matrix.Person> {
+        val m = matrix ?: return emptyList()
+        return runCatching { withContext(Dispatchers.IO) { m.personen(text) } }.onFailure { fehler = it.message ?: "" }.getOrDefault(emptyList())
+    }
+
+    /** Direktchat mit [p] öffnen: vorhandenen nehmen, sonst neu anlegen; liefert die Raum-ID */
+    suspend fun chatMit(p: Matrix.Person): String? {
+        direkt[p.id].orEmpty().firstOrNull { id -> raeume.any { it.id == id && !it.einladung } }?.let { return it }
+        raeume.firstOrNull { it.gegenueber == p.id && !it.einladung }?.let { return it.id }
+        val m = matrix ?: return null
+        return runCatching { withContext(Dispatchers.IO) { m.direktChat(p.id, direkt) } }.onFailure { fehler = it.message ?: "" }.getOrNull()?.also { id ->
+            direkt = direkt + (p.id to (direkt[p.id].orEmpty() + id))
+            profile[p.id] = p
+            if (raeume.none { it.id == id }) raeume = listOf(Matrix.Raum(id, partner = p.id, namen = mapOf(p.id to p.name), bilder = mapOf(p.id to p.bild))) + raeume
+        }
     }
 
     /** Anpinnen sofort zeigen, dann an den Server; bei Fehler zurück */
@@ -126,15 +220,14 @@ object Chat {
 
     suspend fun gelesen(r: Matrix.Raum) {
         val m = matrix ?: return; val letzte = r.nachrichten.lastOrNull() ?: return
-        if (r.ungelesen == 0) return
+        if (r.ungelesen == 0 || r.einladung) return
         raeume = raeume.map { if (it.id == r.id) it.copy(ungelesen = 0) else it }
         withContext(Dispatchers.IO) { m.gelesen(r.id, letzte.id) }
     }
 }
 
-private val zone = ZoneId.of("Europe/Berlin")
 private fun zeitKurz(ms: Long): String {
-    val z = Instant.ofEpochMilli(ms).atZone(zone)
+    val z = Instant.ofEpochMilli(ms).atZone(Zeit.zone)
     return when (z.toLocalDate()) {
         Zeit.heute() -> z.format(DateTimeFormatter.ofPattern("HH:mm"))
         Zeit.heute().minusDays(1) -> "Gestern"
@@ -144,7 +237,7 @@ private fun zeitKurz(ms: Long): String {
 
 /** Profilbild; ohne Foto Initialen im Kreis (Containerfarbe oder Farbe der Person) */
 @Composable
-private fun ChatBild(name: String, groesse: Int = 44, mxc: String = "", farbe: Color? = null) {
+internal fun ChatBild(name: String, groesse: Int = 44, mxc: String = "", farbe: Color? = null) {
     val i = name.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
     Box(Modifier.size(groesse.dp).clip(CircleShape).background(farbe ?: MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
         Text(i.ifEmpty { "?" }, color = if (farbe != null) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, style = if (groesse > 32) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
@@ -154,7 +247,7 @@ private fun ChatBild(name: String, groesse: Int = 44, mxc: String = "", farbe: C
 
 /** Bild vom Chat-Server; solange es lädt: nichts */
 @Composable
-private fun MatrixBild(mxc: String, groesse: Int, modifier: Modifier = Modifier) {
+internal fun MatrixBild(mxc: String, groesse: Int, modifier: Modifier = Modifier) {
     val b by produceState<ImageBitmap?>(null, mxc) { value = Chat.bild(mxc, groesse) }
     b?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
 }
@@ -164,38 +257,61 @@ private fun MatrixBild(mxc: String, groesse: Int, modifier: Modifier = Modifier)
 @Composable
 fun ChatSeite(zurueck: () -> Unit) {
     var offen by remember { mutableStateOf<String?>(null) }
+    var neu by remember { mutableStateOf(false) }
     var suche by remember { mutableStateOf("") }
     var menue by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { Melder.chatGelesen(Kern.ablage); Chat.schleife() }
-    BackHandler(offen != null) { offen = null }
+    BackHandler(offen != null || neu) { if (offen != null) offen = null else neu = false }
     offen?.let { id -> ChatRaum(id) { offen = null }; return }
-    Seite("Chat", zurueck, aktualisieren = null) {
+    if (neu) { NeuerChat({ neu = false }) { neu = false; offen = it }; return }
+    Seite("Chat", zurueck, aktualisieren = null, aktionen = {
+        IconButton({ neu = true }, enabled = Chat.angemeldet) { Icon(Icons.Rounded.Edit, "Neuer Chat") }
+    }) {
         item {
             OutlinedTextField(suche, { suche = it }, Modifier.fillMaxWidth(), placeholder = { Text("Chats durchsuchen") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { if (suche.isNotEmpty()) IconButton({ suche = "" }) { Icon(Icons.Rounded.Close, "Leeren") } }, singleLine = true, shape = RoundedCornerShape(28.dp))
         }
         if (Chat.fehler.isNotEmpty()) item { Text(Chat.fehler, color = MaterialTheme.colorScheme.error) }
+        val einladungen = Chat.raeume.filter { it.einladung }
+        if (einladungen.isNotEmpty()) item { Text("Einladungen", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp)) }
+        items(einladungen, key = { "e" + it.id }) { r ->
+            ListItem(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)),
+                leadingContent = { ChatBild(Chat.listenName(r), mxc = Chat.listenBild(r)) },
+                headlineContent = { Text(Chat.listenName(r), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
+                supportingContent = { Text(r.nachrichten.lastOrNull()?.text ?: "Einladung", maxLines = 2) },
+                trailingContent = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilledTonalIconButton({ scope.launch { Chat.ablehnen(r) } }) { Icon(Icons.Rounded.Close, "Ablehnen") }
+                        FilledIconButton({ scope.launch { Chat.annehmen(r) } }) { Icon(Icons.Rounded.Check, "Annehmen") }
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer))
+        }
         if (Chat.laedt && Chat.raeume.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         else if (Chat.raeume.isEmpty() && Chat.fehler.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Rounded.Forum, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Text("Keine Chats", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(Matrix.suchen(Chat.raeume, suche), key = { it.id }) { r ->
+        items(Matrix.suchen(Chat.raeume.filter { !it.einladung }, suche), key = { it.id }) { r ->
             val l = r.nachrichten.lastOrNull()
             ListItem(
                 modifier = Modifier.animateItem().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClick = { menue = r.id }) { offen = r.id },
-                leadingContent = { ChatBild(r.name, mxc = r.bild) },
+                leadingContent = { ChatBild(Chat.listenName(r), mxc = Chat.listenBild(r)) },
                 headlineContent = { Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(r.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (r.ungelesen > 0) FontWeight.Bold else null)
+                    Text(Chat.listenName(r), Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (r.ungelesen > 0) FontWeight.Bold else null)
                     if (r.angepinnt) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.PushPin, "Angepinnt", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
                     DropdownMenu(menue == r.id, { menue = null }) {
                         DropdownMenuItem({ Text(if (r.angepinnt) "Loslösen" else "Anpinnen") }, { menue = null; scope.launch { Chat.anpinnen(r) } },
                             leadingIcon = { Icon(Icons.Rounded.PushPin, null) })
                     }
                 } },
-                supportingContent = { l?.let { Text((if (r.gruppe) r.name(it.absender).substringBefore(" ") + ": " else "") + it.text, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+                supportingContent = {
+                    if (r.tippen.isNotEmpty()) Text("tippt …", fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.primary)
+                    else l?.let { Text((if (r.gruppe) Chat.name(it.absender, r).substringBefore(" ") + ": " else "") + it.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                },
                 trailingContent = {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         l?.let { Text(zeitKurz(it.zeit), style = MaterialTheme.typography.labelMedium, color = if (r.ungelesen > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -207,77 +323,231 @@ fun ChatSeite(zurueck: () -> Unit) {
     }
 }
 
-/** Ein Gespräch: eigene Blasen in der Primärfarbe rechts, andere links, Eingabefeld mit Senden-Knopf unten */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Neuer Chat: Kollegium oder Eltern im Verzeichnis des Chat-Servers suchen – wie in IServ „Direktnachricht“ bzw. „Eltern von …“ */
+@Composable
+private fun NeuerChat(zurueck: () -> Unit, geoeffnet: (String) -> Unit) {
+    var eltern by remember { mutableStateOf(false) }
+    var suche by remember { mutableStateOf("") }
+    var treffer by remember { mutableStateOf<List<Matrix.Person>>(emptyList()) }
+    var sucht by remember { mutableStateOf(false) }
+    var oeffnet by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    // Eltern-Konten heißen in IServ „Eltern von <Kind>“ → in beiden Schreibweisen suchen und Eltern bzw. Kollegium trennen
+    LaunchedEffect(eltern, suche) {
+        val t = suche.trim()
+        if (t.length < 2) { treffer = emptyList(); return@LaunchedEffect }
+        delay(350)
+        sucht = true
+        val alle = (Chat.personen(t) + if (eltern) Chat.personen("Eltern von $t") else emptyList()).distinctBy { it.id }
+        fun istEltern(p: Matrix.Person) = p.name.contains("eltern", true) || p.id.contains("eltern", true)
+        val passend = alle.filter { if (eltern) istEltern(it) else !istEltern(it) }
+        // shortcut: unbekannt, wie IServ Eltern-Konten benennt – findet die Trennung nichts, alle zeigen
+        treffer = passend.ifEmpty { alle }
+        sucht = false
+    }
+    Seite("Neuer Chat", zurueck, aktualisieren = null) {
+        item {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(!eltern, { eltern = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Kollegium") }
+                SegmentedButton(eltern, { eltern = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Eltern") }
+            }
+        }
+        item {
+            OutlinedTextField(suche, { suche = it }, Modifier.fillMaxWidth(), placeholder = { Text(if (eltern) "Name des Kindes" else "Name oder Kürzel") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(28.dp))
+        }
+        if (sucht) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (!sucht && treffer.isEmpty() && suche.trim().length >= 2) item {
+            Text(if (eltern) "Niemand gefunden. Tipp den Namen des Kindes ein – so wie in IServ bei „Eltern von …“." else "Niemand gefunden.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (Chat.fehler.isNotEmpty()) item { Text(Chat.fehler, color = MaterialTheme.colorScheme.error) }
+        items(treffer, key = { it.id }) { p ->
+            ListItem(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(enabled = oeffnet == null) {
+                    oeffnet = p.id
+                    scope.launch { Chat.chatMit(p)?.let(geoeffnet); oeffnet = null }
+                },
+                leadingContent = { ChatBild(p.name, mxc = p.bild) },
+                headlineContent = { Text(p.name) },
+                supportingContent = { Text(Matrix.lokal(p.id)) },
+                trailingContent = { if (oeffnet == p.id) CircularProgressIndicator(Modifier.size(24.dp)) },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
+        }
+    }
+}
+
+private val TAPBACKS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+/** Ein Gespräch: eigene Blasen in der Primärfarbe rechts, andere links; lange drücken = Reaktion, Antworten, Bearbeiten, Löschen */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRaum(id: String, zurueck: () -> Unit) {
     val r = Chat.raeume.firstOrNull { it.id == id } ?: run { LaunchedEffect(Unit) { zurueck() }; return }
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
+    var antwort by remember { mutableStateOf<Matrix.Nachricht?>(null) }
+    var bearbeite by remember { mutableStateOf<Matrix.Nachricht?>(null) }
+    var aktion by remember { mutableStateOf<Matrix.Nachricht?>(null) }
+    var weg by remember { mutableStateOf<Matrix.Nachricht?>(null) }
+    var anhangMenue by remember { mutableStateOf(false) }
+    var sendet by remember { mutableStateOf(false) }
+    var laedtAelter by remember { mutableStateOf(false) }
     val liste = rememberLazyListState()
     val l = r.nachrichten.asReversed()
     val c = LocalContext.current
+    val ablage = LocalClipboardManager.current
     val dunkel = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val farben = if (Kern.einstellungen.chatFarben) Kern.farbenPersonen else null
+    fun senden(uris: List<Uri>) { if (uris.isEmpty()) return; sendet = true; scope.launch { uris.forEach { Chat.anhangSenden(c, id, it) }; sendet = false } }
+    val fotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { senden(it) }
+    val dateien = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { senden(it) }
     LaunchedEffect(r.nachrichten.lastOrNull()?.id) { liste.animateScrollToItem(0); Chat.gelesen(r) }
+    LaunchedEffect(text.isEmpty()) { Chat.tippt(id, text.isNotEmpty()) }
     Scaffold(
         topBar = {
-            TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically) { ChatBild(r.name, 36, r.bild); Spacer(Modifier.width(12.dp)); Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically) { ChatBild(Chat.listenName(r), 36, Chat.listenBild(r)); Spacer(Modifier.width(12.dp)); Text(Chat.listenName(r), maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = { IconButton(zurueck) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück") } })
         },
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                    OutlinedTextField(text, { text = it }, Modifier.weight(1f), enabled = !r.verschluesselt, maxLines = 5, shape = RoundedCornerShape(28.dp),
-                        placeholder = { Text(if (r.verschluesselt) "Verschlüsselter Chat – nur in Element" else "Nachricht") })
-                    Spacer(Modifier.width(8.dp))
-                    FilledIconButton({ val t = text.trim(); text = ""; scope.launch { Chat.senden(r.id, t) } }, Modifier.size(56.dp), enabled = text.isNotBlank()) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, "Senden")
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (r.einladung) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton({ scope.launch { Chat.ablehnen(r); zurueck() } }, Modifier.weight(1f)) { Text("Ablehnen") }
+                            Button({ scope.launch { Chat.annehmen(r) } }, Modifier.weight(1f)) { Text("Annehmen") }
+                        }
+                        return@Column
+                    }
+                    (antwort ?: bearbeite)?.let { n ->
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(16.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (bearbeite != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text(if (bearbeite != null) "Bearbeiten" else "Antwort an ${Chat.name(n.absender, r)}", style = MaterialTheme.typography.labelMedium)
+                                    Text(n.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton({ if (bearbeite != null) text = ""; antwort = null; bearbeite = null }) { Icon(Icons.Rounded.Close, "Abbrechen") }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box {
+                            FilledTonalIconButton({ anhangMenue = true }, Modifier.size(56.dp), enabled = !r.verschluesselt && !sendet) {
+                                if (sendet) CircularProgressIndicator(Modifier.size(22.dp)) else Icon(Icons.Rounded.Add, "Anhang")
+                            }
+                            DropdownMenu(anhangMenue, { anhangMenue = false }) {
+                                DropdownMenuItem({ Text("Fotos & Videos") }, { anhangMenue = false; fotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, null) })
+                                DropdownMenuItem({ Text("Datei") }, { anhangMenue = false; dateien.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Rounded.AttachFile, null) })
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(text, { text = it }, Modifier.weight(1f), enabled = !r.verschluesselt, maxLines = 5, shape = RoundedCornerShape(28.dp),
+                            placeholder = { Text(if (r.verschluesselt) "Verschlüsselter Chat – nur in Element" else "Nachricht") })
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton({
+                            val t = text.trim(); val a = antwort; val b = bearbeite
+                            text = ""; antwort = null; bearbeite = null
+                            scope.launch { if (b != null) Chat.bearbeiten(id, b, t) else Chat.senden(id, t, a?.id.orEmpty()) }
+                        }, Modifier.size(56.dp), enabled = text.isNotBlank()) {
+                            Icon(if (bearbeite != null) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Send, if (bearbeite != null) "Speichern" else "Senden")
+                        }
                     }
                 }
             }
         }) { rand ->
         LazyColumn(Modifier.fillMaxSize().padding(rand), state = liste, reverseLayout = true, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (r.tippen.isNotEmpty()) item(key = "tippen") {
+                Text(r.tippen.joinToString(", ") { Chat.name(it, r).substringBefore(" ") } + " tippt …", Modifier.padding(top = 6.dp).clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             items(l.size, key = { l[it].id }) { i ->
                 val n = l[i]; val aelter = l.getOrNull(i + 1); val neuer = l.getOrNull(i - 1)
                 val eigen = n.absender == Chat.ich
                 val erste = aelter?.absender != n.absender; val letzte = neuer?.absender != n.absender
-                val name = r.name(n.absender)
+                val name = Chat.name(n.absender, r)
                 val farbe = if (eigen) null else farben?.let { Aufgaben.farbeFuer(name, it) }?.let(::hexFarbe)
                 val hinten = if (eigen) MaterialTheme.colorScheme.primary else farbe?.let { if (dunkel) it.copy(alpha = 0.5f) else it } ?: MaterialTheme.colorScheme.surfaceContainerHighest
                 val vorne = if (eigen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                 val form = RoundedCornerShape(20.dp, 20.dp, if (eigen || !letzte) 20.dp else 4.dp, if (!eigen || !letzte) 20.dp else 4.dp)
+                val druecken = Modifier.combinedClickable(onLongClick = { aktion = n }) { n.anhang?.let { a -> scope.launch { Chat.oeffnen(c, a) } } }
                 Column {
                     if (aelter == null || n.zeit - aelter.zeit > 3_600_000) Text(zeitKurz(n.zeit), Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     Row(Modifier.fillMaxWidth().padding(top = if (erste) 6.dp else 0.dp), horizontalArrangement = if (eigen) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
-                        if (!eigen && r.gruppe) { Box(Modifier.size(28.dp)) { if (letzte) ChatBild(name, 28, r.bilder[n.absender].orEmpty(), farbe) }; Spacer(Modifier.width(6.dp)) }
+                        if (!eigen && r.gruppe) { Box(Modifier.size(28.dp)) { if (letzte) ChatBild(name, 28, Chat.bild(n.absender, r), farbe) }; Spacer(Modifier.width(6.dp)) }
                         Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (eigen) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             if (!eigen && r.gruppe && erste) Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp, bottom = 2.dp))
+                            if (n.antwortAuf.isNotEmpty()) {
+                                val z = r.nachrichten.firstOrNull { it.id == n.antwortAuf }
+                                Row(Modifier.height(IntrinsicSize.Min).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(end = 10.dp)) {
+                                    Box(Modifier.width(4.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                                    Column(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
+                                        Text(z?.let { Chat.name(it.absender, r) } ?: "Antwort", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(z?.text ?: "Ältere Nachricht", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                             n.anhang?.let { a ->
                                 val bild = if (a.art == "bild") a.mxc else a.vorschau
-                                val tippen = Modifier.clickable { scope.launch { Chat.oeffnen(c, a) } }
                                 if (bild.isNotEmpty()) {
                                     val seiten = if (a.breite > 0 && a.hoehe > 0) a.breite.toFloat() / a.hoehe else 4f / 3
-                                    Box(Modifier.width(if (seiten >= 1) 240.dp else 240.dp * seiten).aspectRatio(seiten).clip(form).background(MaterialTheme.colorScheme.surfaceContainerHighest).then(tippen), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.width(if (seiten >= 1) 240.dp else 240.dp * seiten).aspectRatio(seiten).clip(form).background(MaterialTheme.colorScheme.surfaceContainerHighest).then(druecken), contentAlignment = Alignment.Center) {
                                         MatrixBild(bild, 800, Modifier.matchParentSize())
                                         if (a.art == "video") Icon(Icons.Rounded.PlayCircle, "Video abspielen", Modifier.size(48.dp), tint = Color.White)
                                     }
-                                } else Surface(tippen, color = hinten, shape = form) {
+                                } else Surface(color = hinten, shape = form, modifier = Modifier.clip(form).then(druecken)) {
                                     Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Icon(if (a.art == "audio") Icons.Rounded.GraphicEq else Icons.Rounded.Description, null, tint = vorne)
                                         Text(a.name.ifEmpty { a.text }, color = vorne, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
-                            if (n.anhang == null || n.anhang.beschriftung.isNotEmpty()) Surface(color = hinten, shape = form) {
+                            if (n.anhang == null || n.anhang.beschriftung.isNotEmpty()) Surface(color = hinten, shape = form, modifier = Modifier.clip(form).then(druecken)) {
                                 Text(n.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), style = MaterialTheme.typography.bodyLarge,
                                     fontStyle = if (n.verschluesselt) FontStyle.Italic else null, color = vorne)
                             }
+                            if (n.reaktionen.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                n.reaktionenGruppiert.forEach { (emoji, wer) ->
+                                    val meine = Chat.ich in wer
+                                    Text(if (wer.size > 1) "$emoji ${wer.size}" else emoji, Modifier.clip(CircleShape)
+                                        .background(if (meine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .then(if (meine) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
+                                        .clickable { scope.launch { Chat.reagieren(id, n, emoji) } }.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            if (n.bearbeitet) Text("Bearbeitet", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
                         }
                     }
                 }
             }
+            if (r.vorher.isNotEmpty() && !r.einladung) item(key = "aelter") {
+                LaunchedEffect(r.vorher) { if (!laedtAelter) { laedtAelter = true; Chat.aelterLaden(id); laedtAelter = false } }
+                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+            }
         }
+    }
+    aktion?.let { n ->
+        val eigen = n.absender == Chat.ich
+        ModalBottomSheet({ aktion = null }) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TAPBACKS.forEach { e ->
+                    val meine = n.reaktionen.any { it.absender == Chat.ich && it.emoji == e }
+                    Text(e, Modifier.clip(CircleShape).background(if (meine) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clickable { aktion = null; scope.launch { Chat.reagieren(id, n, e) } }.padding(10.dp), style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            ListItem({ Text("Antworten") }, Modifier.clickable { aktion = null; bearbeite = null; antwort = n }, leadingContent = { Icon(Icons.AutoMirrored.Rounded.Reply, null) })
+            if (n.anhang == null) ListItem({ Text("Kopieren") }, Modifier.clickable { aktion = null; ablage.setText(AnnotatedString(n.text)) }, leadingContent = { Icon(Icons.Rounded.ContentCopy, null) })
+            if (eigen && n.anhang == null && !n.verschluesselt) ListItem({ Text("Bearbeiten") }, Modifier.clickable { aktion = null; antwort = null; bearbeite = n; text = n.text }, leadingContent = { Icon(Icons.Rounded.Edit, null) })
+            if (eigen) ListItem({ Text("Löschen", color = MaterialTheme.colorScheme.error) }, Modifier.clickable { aktion = null; weg = n }, leadingContent = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) })
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    weg?.let { n ->
+        AlertDialog({ weg = null }, confirmButton = { TextButton({ weg = null; scope.launch { Chat.loeschen(id, n) } }) { Text("Löschen") } },
+            dismissButton = { TextButton({ weg = null }) { Text("Abbrechen") } }, title = { Text("Nachricht für alle löschen?") })
     }
 }

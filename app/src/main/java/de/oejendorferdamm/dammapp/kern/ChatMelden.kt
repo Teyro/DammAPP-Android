@@ -13,7 +13,7 @@ object ChatMelden {
 
     /** Neue Nachrichten anderer aus einem /sync ab „since“; [namen] = bekannte Raumnamen (Folge-Syncs liefern sie nicht mit) */
     fun neue(j: JSONObject, ich: String, namen: MutableMap<String, String>): List<Neu> =
-        Matrix.einarbeiten(j, emptyList()).first.flatMap { r ->
+        Matrix.einarbeiten(j, emptyList(), ich).first.flatMap { r ->
             if (r.name != "Chat") namen[r.id] = r.name
             r.nachrichten.filter { it.absender != ich }.map { Neu(it.id, namen[r.id] ?: r.name, r.name(it.absender), it.text) }
         }
