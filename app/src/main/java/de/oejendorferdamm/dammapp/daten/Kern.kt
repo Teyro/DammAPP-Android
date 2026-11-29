@@ -384,8 +384,8 @@ object Kern {
                 val s = sicherung()?.let { runCatching { UntisSicherung.lesen(it, kuerzel) }.getOrNull() }
                 val stand = s?.stand?.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
                 untisFehler = when {
-                    s == null -> fehler.message ?: "WebUntis nicht erreichbar"
-                    eigen -> "WebUntis nicht erreichbar – Stand aus der Untis-Sicherung vom $stand."
+                    s == null -> Netz.fehlerText(fehler, "WebUntis nicht erreichbar")
+                    eigen -> "WebUntis nicht erreichbar (${Netz.fehlerText(fehler).removeSuffix(".")}) – Stand aus der Untis-Sicherung vom $stand."
                     else -> "Übergangslösung: Stundenplan aus der Untis-Sicherung der Schule (Stand $stand). Ein eigener Untis-Zugang wird empfohlen."
                 }
                 s

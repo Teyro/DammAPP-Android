@@ -42,7 +42,7 @@ class Nextcloud(private val server: String, private val benutzer: String, privat
 
     companion object {
         const val PLAN_ORDNER = "DammAPP"
-        private val geteilt = okhttp3.OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+        private val geteilt = okhttp3.OkHttpClient.Builder().dns(Netz.dns).callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
 
         /** PROPFIND-Antwort → Dateien (der erste Eintrag ist der Ordner selbst) */
         fun lesen(xml: String): List<Datei> = Regex("""<(?:d|D):response>([\s\S]*?)</(?:d|D):response>""").findAll(xml).drop(1).mapNotNull { m ->

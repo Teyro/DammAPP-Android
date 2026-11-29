@@ -128,7 +128,7 @@ object Chat {
                 matrix = null; weiter = ""; Kern.aendereGeheim { it.copy(matrix = "") }; java.io.File(ordner, "raeume.json").delete()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
-                fehler = e.message ?: "Chat nicht erreichbar"; laedt = false; delay(10_000)
+                fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(e, "Chat nicht erreichbar"); laedt = false; delay(10_000)
             }
         }
     }
@@ -184,7 +184,7 @@ object Chat {
 
     private suspend fun versuch(f: (Matrix) -> Unit) {
         val m = matrix ?: return
-        runCatching { withContext(Dispatchers.IO) { f(m) } }.onFailure { fehler = it.message ?: "" }
+        runCatching { withContext(Dispatchers.IO) { f(m) } }.onFailure { fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it) }
     }
 
     suspend fun senden(raum: String, text: String, antwortAuf: String = "") = versuch { it.senden(raum, text, antwortAuf) }
@@ -225,15 +225,31 @@ object Chat {
         if (r.vorher.isEmpty()) return
         runCatching { withContext(Dispatchers.IO) { m.aelter(raum, r.vorher) } }
             .onSuccess { j -> raeume = raeume.map { if (it.id == raum) Matrix.aelterEinarbeiten(j, it) else it } }
-            .onFailure { fehler = it.message ?: "" }
+            .onFailure { fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it) }
     }
 
     suspend fun annehmen(r: Matrix.Raum) = versuch { it.beitreten(r.id) }
     suspend fun ablehnen(r: Matrix.Raum) { versuch { it.verlassen(r.id) }; raeume = raeume.filter { it.id != r.id } }
 
+    /** Alle aus den eigenen Chats (Flurfunk, Gruppen …) – einmal je Sitzung geholt */
+    private var bekannte: List<Matrix.Person>? = null
+
+    /**
+     * Personen suchen: zuerst unter den Mitgliedern der eigenen Chats (das klappt immer), dazu das Verzeichnis des
+     * Chat-Servers (IServ zeigt dort oft nur einen selbst). Ich selbst nie.
+     */
     suspend fun personen(text: String): List<Matrix.Person> {
         val m = matrix ?: return emptyList()
-        return runCatching { withContext(Dispatchers.IO) { m.personen(text) } }.onFailure { fehler = it.message ?: "" }.getOrDefault(emptyList())
+        val alle = bekannte ?: withContext(Dispatchers.IO) {
+            raeume.filter { !it.einladung }.flatMap { r -> runCatching { m.mitglieder(r.id) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+        }.also { if (it.isNotEmpty()) bekannte = it }
+        val lokal = alle.filter { Matrix.passt(it, text) }
+        val server = runCatching { withContext(Dispatchers.IO) { m.personen(text) } }
+            .onSuccess { fehler = "" }
+            .onFailure { if (lokal.isEmpty()) fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it) }
+            .getOrDefault(emptyList())
+        lokal.forEach { if (it.bild.isNotEmpty() && it.id !in profile) profile[it.id] = it }
+        return (lokal + server).distinctBy { it.id }.filter { !Matrix.gleich(it.id, m.ich) }.sortedBy { it.name.lowercase() }
     }
 
     /** Direktchat mit [p] öffnen: vorhandenen nehmen, sonst neu anlegen; liefert die Raum-ID */
@@ -241,7 +257,7 @@ object Chat {
         direkt[p.id].orEmpty().firstOrNull { id -> raeume.any { it.id == id && !it.einladung } }?.let { return it }
         raeume.firstOrNull { it.gegenueber == p.id && !it.einladung }?.let { return it.id }
         val m = matrix ?: return null
-        return runCatching { withContext(Dispatchers.IO) { m.direktChat(p.id, direkt) } }.onFailure { fehler = it.message ?: "" }.getOrNull()?.also { id ->
+        return runCatching { withContext(Dispatchers.IO) { m.direktChat(p.id, direkt) } }.onFailure { fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it) }.getOrNull()?.also { id ->
             direkt = direkt + (p.id to (direkt[p.id].orEmpty() + id))
             profile[p.id] = p
             if (raeume.none { it.id == id }) raeume = listOf(Matrix.Raum(id, partner = p.id, namen = mapOf(p.id to p.name), bilder = mapOf(p.id to p.bild))) + raeume
@@ -253,7 +269,7 @@ object Chat {
         val m = matrix ?: return; val an = !r.angepinnt
         fun setze(w: Boolean) { raeume = Matrix.sortiert(raeume.map { if (it.id == r.id) it.copy(angepinnt = w) else it }) }
         setze(an)
-        runCatching { withContext(Dispatchers.IO) { m.anpinnen(r.id, an) } }.onFailure { fehler = it.message ?: ""; setze(!an) }
+        runCatching { withContext(Dispatchers.IO) { m.anpinnen(r.id, an) } }.onFailure { fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it); setze(!an) }
     }
 
     suspend fun gelesen(r: Matrix.Raum) {

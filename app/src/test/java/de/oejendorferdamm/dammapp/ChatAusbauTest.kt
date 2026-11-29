@@ -130,3 +130,16 @@ class ChatSpeicherTest {
         assertTrue(z.gilt("@ich:s")); assertFalse(z.gilt("@anders:s"))
     }
 }
+
+class PersonenSucheTest {
+    @Test fun passtUndGleich() {
+        val p = Matrix.Person("@viviane.haist:s", "Viviane Haist")
+        assertTrue(Matrix.passt(p, "vi"))
+        assertTrue(Matrix.passt(p, "haist"))
+        assertTrue(Matrix.passt(p, "viv hai"))
+        assertFalse(Matrix.passt(p, "ist"))
+        assertTrue(Matrix.passt(Matrix.Person("@x:s", "Eltern von Max Muster"), "Eltern von Max"))
+        assertTrue(Matrix.gleich("@AbC:s", "@abc:s"))
+        assertFalse(Matrix.gleich("@a:s", "@b:s"))
+    }
+}

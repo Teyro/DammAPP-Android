@@ -116,7 +116,32 @@ object Netz {
     const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     data class Antwort(val text: String, val status: Int, val bytes: ByteArray = ByteArray(0))
 
-    fun anfrage(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null, zeit: Int = 20_000): Antwort {
+    /**
+     * Handys verlieren kurz die Namensauflösung (WLAN-Wechsel, Energiesparen, Privates DNS) – „Unable to resolve host“.
+     * Dann bis zu dreimal kurz warten und neu fragen, statt gleich aufzugeben. Gilt nur für Fehler vor dem Senden.
+     */
+    fun <T> mitWiederholung(f: () -> T): T {
+        var i = 0
+        while (true) {
+            try { return f() } catch (e: java.net.UnknownHostException) { if (++i >= 3) throw e; Thread.sleep(700L * i) }
+        }
+    }
+
+    /** DNS für OkHttp mit Wiederholung */
+    val dns = object : okhttp3.Dns { override fun lookup(hostname: String) = mitWiederholung { okhttp3.Dns.SYSTEM.lookup(hostname) } }
+
+    /** Verständlicher Text für Netzfehler (statt „Unable to resolve host …“) */
+    fun fehlerText(e: Throwable, sonst: String = "Server nicht erreichbar"): String = when (e) {
+        is java.net.UnknownHostException -> "Keine Verbindung" + (Regex("\"([^\"]+)\"").find(e.message ?: "")?.let { " zu ${it.groupValues[1]}" } ?: "") + " – Internet bzw. WLAN prüfen."
+        is java.net.SocketTimeoutException -> "Zeitüberschreitung – der Server antwortet gerade nicht."
+        is java.net.ConnectException -> "Verbindung abgelehnt – später noch einmal versuchen."
+        is javax.net.ssl.SSLException -> "Sichere Verbindung fehlgeschlagen (${e.message})."
+        else -> e.message?.takeIf { it.isNotBlank() } ?: sonst
+    }
+
+    fun anfrage(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null, zeit: Int = 20_000): Antwort = mitWiederholung { anfrageEinmal(url, methode, kopf, koerper, zeit) }
+
+    private fun anfrageEinmal(url: String, methode: String, kopf: Map<String, String>, koerper: ByteArray?, zeit: Int): Antwort {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = methode
         c.connectTimeout = zeit; c.readTimeout = zeit

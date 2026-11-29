@@ -94,7 +94,7 @@ class Browser(val kekse: Kekse = Kekse(), private val ua: String = Netz.UA) {
     }.getOrNull()
 
     companion object {
-        private val basis = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        private val basis = OkHttpClient.Builder().dns(Netz.dns).connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(false).followSslRedirects(false).build()
     }
 }

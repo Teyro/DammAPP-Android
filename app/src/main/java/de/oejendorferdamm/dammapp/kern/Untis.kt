@@ -186,7 +186,9 @@ object Untis {
             return senden(url, JSONObject().put("id", "$nr").put("method", methode).put("params", params).put("jsonrpc", "2.0"))
         }
 
-        fun senden(adresse: String, koerper: JSONObject): Any? {
+        fun senden(adresse: String, koerper: JSONObject): Any? = Netz.mitWiederholung { sendenEinmal(adresse, koerper) }
+
+        private fun sendenEinmal(adresse: String, koerper: JSONObject): Any? {
             val kopf = mutableMapOf("Content-Type" to "application/json")
             if (cookie.isNotEmpty()) kopf["Cookie"] = cookie
             val c = java.net.URL(adresse).openConnection() as java.net.HttpURLConnection

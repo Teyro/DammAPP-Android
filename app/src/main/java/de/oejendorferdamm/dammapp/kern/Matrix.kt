@@ -125,9 +125,18 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
     fun personen(text: String): List<Person> {
         val j = anfrage("/_matrix/client/v3/user_directory/search", "POST", token, JSONObject().put("search_term", text).put("limit", 50))
         return j.optJSONArray("results").liste().mapNotNull { p ->
-            val id = p.optString("user_id"); if (id.isEmpty() || id == ich) null
+            val id = p.optString("user_id"); if (id.isEmpty() || gleich(id, ich)) null
             else Person(id, p.optString("display_name").takeIf { it.isNotEmpty() && it != "null" } ?: lokal(id), p.optString("avatar_url").takeIf { it != "null" }.orEmpty())
         }
+    }
+
+    /** Alle, die in einem Raum sind (Anzeigename, Bild) – IServ lässt die Verzeichnissuche oft nur sich selbst finden */
+    fun mitglieder(raum: String): List<Person> {
+        val j = anfrage("/_matrix/client/v3/rooms/${enc(raum)}/joined_members", token = token).optJSONObject("joined") ?: return emptyList()
+        return j.keys().asSequence().filter { !gleich(it, ich) }.map { id ->
+            val p = j.optJSONObject(id) ?: JSONObject()
+            Person(id, p.optString("display_name").takeIf { it.isNotEmpty() && it != "null" } ?: lokal(id), p.optString("avatar_url").takeIf { it != "null" }.orEmpty())
+        }.toList()
     }
 
     /** Profil (Anzeigename, Bild) – wenn der Raum es nicht mitliefert */
@@ -186,12 +195,20 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
 
     companion object {
         const val SERVER = "https://s5586.schuldock.de"
-        private val netz = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).build()
+        private val netz = OkHttpClient.Builder().dns(Netz.dns).connectTimeout(20, TimeUnit.SECONDS).build()
 
         private fun txn() = "dm${System.currentTimeMillis()}${(100..999).random()}"
 
         /** „@vorname.name:s5586.schuldock.de“ → „vorname.name“ */
         fun lokal(id: String) = id.removePrefix("@").substringBefore(":")
+        /** dieselbe Person? (Groß-/Kleinschreibung egal) */
+        fun gleich(a: String, b: String) = a.equals(b, ignoreCase = true) || (lokal(a).isNotEmpty() && lokal(a).equals(lokal(b), ignoreCase = true))
+
+        /** Passt [p] zur Suche? Jedes Wort muss am Anfang eines Namensteils oder im Benutzernamen stehen */
+        fun passt(p: Person, suche: String): Boolean {
+            val teile = (p.name + " " + lokal(p.id).replace('.', ' ').replace('_', ' ').replace('-', ' ')).lowercase().split(Regex("\\s+"))
+            return suche.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.all { w -> teile.any { it.startsWith(w) } }
+        }
         /** mxc://server/id → Pfad zum angemeldeten Laden (v1) */
         fun medienPfad(mxc: String, groesse: Int = 0): String? {
             val t = mxc.removePrefix("mxc://").split("/")
