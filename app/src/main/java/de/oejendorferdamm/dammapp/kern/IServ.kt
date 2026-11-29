@@ -77,6 +77,11 @@ class IServ(val zugang: IServZugang, val erlaubteHosts: Set<String> = emptySet()
             return null
         }
 
+        /** Fehlertext der Anmeldeseite (IServ-Alert, Schuldock/Keycloak „kc-feedback“/„input-error“) */
+        fun meldung(b: String): String? =
+            Html.erster("""<(?:span|div|p)[^>]*(?:id|class)=["'][^"']*(?:input-error|kc-feedback-text|alert-error|alert-danger|error-message|form-error)[^"']*["'][^>]*>([\s\S]{1,400}?)</(?:span|div|p)>""", b)
+                ?.let { Html.text(it) }?.takeIf { it.length in 3..200 }
+
         fun weiterleitung(b: String, von: String): String? {
             for (m in Html.alle("(<meta\\b[^>]*>)", b)) if (Html.hat("""http-equiv=["']?refresh""", m)) {
                 Html.erster("""content=["'][^"']*?url=([^"'>]+)["']""", m)?.let { return Html.absolut(Html.entities(it.trim()), von) }
@@ -205,14 +210,15 @@ class IServ(val zugang: IServZugang, val erlaubteHosts: Set<String> = emptySet()
                 }
             }
             Html.erster("""(<button[^>]*name=["'][^"']+["'][^>]*>)""", form)?.let { k -> if (Html.typ(k) != "button") felder.add(Html.name(k) to (Html.attr(k, "value") ?: "")) }
-            if (hatPasswort && passwortGeschickt) throw IServFehler.Zugangsdaten("IServ hat die Anmeldung nicht angenommen – Passwort prüfen.")
+            if (hatPasswort && passwortGeschickt) throw IServFehler.Zugangsdaten("Die Anmeldung wurde nicht angenommen" + (meldung(s.body)?.let { ": „$it“" } ?: " – Benutzer (bei Schuldock die E-Mail-Adresse) und Passwort prüfen."))
             passwortGeschickt = passwortGeschickt || hatPasswort
             val ziel = Html.absolut(Html.entities(Html.erster("""<form[^>]*action=["']([^"']*)["']""", form) ?: s.url), s.url)
             hostPruefen(ziel)
             s = anfrage(ziel, "POST", mapOf("Referer" to s.url, "Origin" to (Html.erster("^(https?://[^/]+)", s.url) ?: basis)), felder)
             val b = s.body
             if (Html.hat("""Anmeldung fehlgeschlagen|falsches Passwort|Passwort (ist )?(falsch|ungültig)|Benutzername oder Passwort|Invalid (credentials|username or password)|Ungültige(r)? (Benutzername|Anmelde)""", b))
-                throw IServFehler.Zugangsdaten("IServ hat die Zugangsdaten abgelehnt.")
+                throw IServFehler.Zugangsdaten((if (Html.hat("schuldock|keycloak|kc-", b)) "Schuldock" else "IServ") + " hat die Zugangsdaten abgelehnt" +
+                    (meldung(b)?.let { ": „$it“" } ?: ".") + " Benutzer ist bei Schuldock die E-Mail-Adresse.")
             if (Html.hat("gesperrt|zu viele|too many", b) && Html.hat("anmeld|login", b)) throw IServFehler.Zugangsdaten("IServ hat die Anmeldung vorübergehend gesperrt – später erneut versuchen.")
             s = autoFormulare(s)
             if (!istLoginSeite(s) && anmeldeFormular(s.body) == null && codeFormular(s.body) == null) break
