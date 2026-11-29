@@ -11,8 +11,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * Wie ein Browser (bzw. URLSession unter iOS): OkHttp folgt allen Weiterleitungen selbst (302/303 → GET, 307/308 behalten POST)
- * und schickt bei jeder Station die passenden Cookies – mit Domain, Pfad, Ablauf und „secure“ wie im Browser.
+ * Wie ein Browser (bzw. URLSession unter iOS): folgt Weiterleitungen selbst wie Safari/Chrome (301/302/303 → GET,
+ * 307/308 behalten Methode und Inhalt – OkHttp allein folgt 307/308 nach POST nicht) und schickt bei jeder Station die
+ * passenden Cookies – mit Domain, Pfad, Ablauf und „secure“ wie im Browser. [protokoll] hält die Stationen (ohne Parameter).
  */
 class Browser(val kekse: Kekse = Kekse(), private val ua: String = Netz.UA) {
     data class Antwort(val text: String, val url: String, val status: Int, val typ: String)
@@ -35,6 +36,8 @@ class Browser(val kekse: Kekse = Kekse(), private val ua: String = Netz.UA) {
             return liste.map { it.second }.filter { it.matches(url) }
         }
 
+        @Synchronized fun leeren() = liste.clear()
+
         /** Eine Zeile je Cookie: Host \t Set-Cookie-Text */
         @Synchronized fun text() = liste.joinToString("\n") { (h, c) -> "$h\t$c" }
 
@@ -55,26 +58,43 @@ class Browser(val kekse: Kekse = Kekse(), private val ua: String = Netz.UA) {
     }
 
     private val netz = basis.newBuilder().cookieJar(kekse).build()
+    /** Letzte Stationen „POST host/pfad → 302“ (für Fehlermeldungen; ohne Parameter, nie mit Passwort) */
+    val protokoll = ArrayList<String>()
 
     fun anfrage(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null, inhaltTyp: String? = null): Antwort {
-        val r = Request.Builder().url(url).header("User-Agent", ua).header("Accept-Language", "de-DE,de;q=0.9")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        kopf.forEach { (k, v) -> r.header(k, v) }
-        r.method(methode, koerper?.toRequestBody(inhaltTyp?.toMediaTypeOrNull()) ?: if (methode == "POST") ByteArray(0).toRequestBody() else null)
-        netz.newCall(r.build()).execute().use { a ->
-            return Antwort(a.body?.string() ?: "", a.request.url.toString(), a.code, a.header("Content-Type") ?: "")
+        var ziel = url.toHttpUrlOrNull() ?: throw java.io.IOException("Ungültige Adresse: $url")
+        var m = methode; var inhalt = koerper; var typ = inhaltTyp
+        repeat(20) {
+            val r = Request.Builder().url(ziel).header("User-Agent", ua).header("Accept-Language", "de-DE,de;q=0.9")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            kopf.forEach { (k, v) -> r.header(k, v) }
+            r.method(m, inhalt?.toRequestBody(typ?.toMediaTypeOrNull()) ?: if (m == "POST" || m == "PUT") ByteArray(0).toRequestBody() else null)
+            netz.newCall(r.build()).execute().use { a ->
+                merke("$m ${ziel.host}${ziel.encodedPath} → ${a.code}")
+                val weiter = a.header("Location")?.let { ziel.resolve(it) }
+                if (a.code in listOf(301, 302, 303, 307, 308) && weiter != null) {
+                    // wie im Browser: 307/308 schicken dasselbe noch einmal, sonst wird aus POST ein GET ohne Inhalt
+                    if (a.code !in listOf(307, 308) && m != "GET" && m != "HEAD") { m = "GET"; inhalt = null; typ = null }
+                    ziel = weiter
+                    return@repeat
+                }
+                return Antwort(a.body?.string() ?: "", ziel.toString(), a.code, a.header("Content-Type") ?: "")
+            }
         }
+        throw java.io.IOException("Zu viele Weiterleitungen")
     }
+
+    private fun merke(t: String) = synchronized(protokoll) { protokoll.add(t); if (protokoll.size > 40) protokoll.removeAt(0) }
 
     /** Bild (Profilbild) mit den Cookies der Sitzung; null bei Fehler oder wenn kein Bild zurückkommt */
     fun bild(url: String): ByteArray? = runCatching {
-        netz.newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept", "image/*").build()).execute().use { a ->
+        netz.newBuilder().followRedirects(true).followSslRedirects(true).build().newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept", "image/*").build()).execute().use { a ->
             if (a.isSuccessful && (a.header("Content-Type") ?: "").startsWith("image")) a.body?.bytes() else null
         }
     }.getOrNull()
 
     companion object {
-        private val basis = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true).followSslRedirects(true).build()
+        private val basis = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).build()
     }
 }

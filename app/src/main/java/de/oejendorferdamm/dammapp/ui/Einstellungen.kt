@@ -216,9 +216,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.essen() {
 private fun androidx.compose.foundation.lazy.LazyListScope.iserv() {
     val x = Kern.einstellungen
     gruppe("IServ", "Mit 2FA-Schlüssel (Text unter dem QR-Code beim Einrichten der Zwei-Faktor-Anmeldung) erzeugt die App die Codes selbst – sonst fragt sie danach. Passwörter liegen verschlüsselt auf dem Gerät. Abwesenheiten werden nur angezeigt.") {
-        Feld("Adresse (z. B. schule.de)", x.iservServer, tastatur = KeyboardType.Uri) { v -> e { it.copy(iservServer = IServ.bereinige(v)) } }
-        Feld("Benutzer", x.iservBenutzer) { v -> e { it.copy(iservBenutzer = v.trim()) }; Kern.ablage.text("iservAbgelehnt", null) }
-        Feld("Passwort", Kern.geheim.iserv, geheim = true) { v -> g { it.copy(iserv = v) }; Kern.ablage.text("iservAbgelehnt", null) }
+        Feld("Adresse (z. B. schule.de)", x.iservServer, tastatur = KeyboardType.Uri) { v -> if (IServ.bereinige(v) != x.iservServer) Kern.iservNeu(); e { it.copy(iservServer = IServ.bereinige(v)) } }
+        Feld("Benutzer", x.iservBenutzer) { v -> if (v.trim() != x.iservBenutzer) Kern.iservNeu(); e { it.copy(iservBenutzer = v.trim()) } }
+        Feld("Passwort", Kern.geheim.iserv, geheim = true) { v -> if (v != Kern.geheim.iserv) Kern.iservNeu(); g { it.copy(iserv = v) } }
         Feld("2FA-Schlüssel (optional)", Kern.geheim.totp, geheim = true) { v -> g { it.copy(totp = v.replace(" ", "")) } }
         Feld("Ich bin (Name in Kommentaren, leer = automatisch)", x.ichName) { v -> e { it.copy(ichName = v.trim()) } }
         Schalter("Abwesenheiten", x.abwesenheiten) { an -> e { it.copy(abwesenheiten = an) } }
@@ -229,6 +229,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.iserv() {
         Schalter("Störungsmeldungen", x.stoerungen) { an -> e { it.copy(stoerungen = an) } }
         val scope = rememberCoroutineScope()
         TextButton({ e { it.copy(abwesendQuelle = null, stoerungQuelle = null) }; scope.launch { Kern.moduleLaden(true) } }) { Text("Neu suchen (Module erkunden)") }
+        var test by remember { mutableStateOf<String?>(null) }
+        var zeigen by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton({ test = "Melde an …"; scope.launch { test = Kern.iservTesten() } }, enabled = test != "Melde an …") { Text("Anmeldung testen") }
+            if (Kern.iservProtokoll.isNotEmpty()) TextButton({ zeigen = !zeigen }) { Text(if (zeigen) "Schritte ausblenden" else "Schritte zeigen") }
+        }
+        test?.let { Text(it, fontWeight = FontWeight.SemiBold) }
+        if (zeigen) Text(Kern.iservProtokoll, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     gruppe("Edupool-Aufgaben", "Verbinden öffnet die Freigabeseite von Edupool Boards, der Code ist schon eingetragen: anmelden, „Lesen“ anhaken – zum Antworten auf Karten auch „erstellen, ändern“ –, Laufzeit wählen (bis 90 Tage), bestätigen und zurück in die App. Dein Passwort sieht die App nie.") {
         val c = LocalContext.current

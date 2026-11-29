@@ -24,6 +24,11 @@ object Kern {
     lateinit var app: Context
     lateinit var ablage: Ablage
     private val sperre = Mutex()
+    private val hintergrund = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    /** App ist sichtbar → ein Zwei-Faktor-Code darf erfragt werden (im Hintergrund nie) */
+    @Volatile var vordergrund = false
+    /** Letzte IServ-Stationen (Einstellungen → IServ → „Anmeldung testen“) */
+    var iservProtokoll by mutableStateOf("")
     /** Nur Debug: Beispieldaten für Bildschirmfotos (nichts wird gespeichert oder geladen) */
     var vorschau = false; private set
 
@@ -237,7 +242,8 @@ object Kern {
         untisLaden(erzwingen)
     }
 
-    suspend fun moduleLaden(erzwingen: Boolean = false) = if (vorschau) Unit else withContext(Dispatchers.IO) { moduleLadenIntern(erzwingen) }
+    // gesperrt wie aktualisieren(): nie zwei Anmeldungen gleichzeitig (IServ wirft sonst eine der Sitzungen raus)
+    suspend fun moduleLaden(erzwingen: Boolean = false) = if (vorschau) Unit else sperre.withLock { withContext(Dispatchers.IO) { moduleLadenIntern(erzwingen) } }
 
     fun vorschauDaten() {
         vorschau = true
@@ -272,12 +278,41 @@ object Kern {
     val iservZugang get() = IServZugang(IServ.bereinige(einstellungen.iservServer), einstellungen.iservBenutzer, geheim.iserv, geheim.totp)
     private val iservMerkmal get() = Mensa.merkmal(einstellungen.iservServer + "|" + einstellungen.iservBenutzer, geheim.iserv)
 
-    /** IServ-Sitzung; Cookies bleiben gespeichert (spart neue Zwei-Faktor-Codes). [vonHand]: Code darf erfragt werden */
-    fun iservSitzung(vonHand: Boolean = true): IServ {
-        val kekse = Browser.Kekse.aus(ablage.text("iservKekse") ?: "")
-        return IServ(iservZugang, einstellungen.iservHosts.toSet(), kekse, if (vonHand) { h -> codeErfragen(h) } else null)
+    /**
+     * Ein Cookie-Speicher für alle IServ-Abrufe (wie Safari): App und Hintergrund teilen dieselbe Sitzung, statt sich
+     * gegenseitig mit alten Cookies zu überschreiben. Dauerhaft gespeichert – spart neue Zwei-Faktor-Codes.
+     */
+    private val iservKekse by lazy { Browser.Kekse.aus(ablage.text("iservKekse") ?: "") }
+
+    /** IServ-Sitzung. [vonHand]: Code darf erfragt werden (nur, wenn die App offen ist) */
+    fun iservSitzung(vonHand: Boolean = vordergrund): IServ =
+        IServ(iservZugang, einstellungen.iservHosts.toSet(), iservKekse, if (vonHand) { h -> codeErfragen(h) } else null)
+    private fun keksMerken(s: IServ) {
+        ablage.text("iservKekse", s.kekse.text())
+        iservProtokoll = s.schritte.takeLast(14).joinToString("\n")
     }
-    private fun keksMerken(s: IServ) = ablage.text("iservKekse", s.kekse.text())
+
+    /** Neue Zugangsdaten: alte Sitzung (evtl. eines anderen Kontos) verwerfen */
+    fun iservNeu() {
+        iservKekse.leeren(); ablage.text("iservKekse", null); ablage.text("iservAbgelehnt", null)
+    }
+
+    /** Nur anmelden und sagen, ob es klappt – mit den Stationen für die Fehlersuche */
+    suspend fun iservTesten(): String = sperre.withLock {
+        withContext(Dispatchers.IO) {
+            if (!iservZugang.vollstaendig) return@withContext "IServ-Adresse, Benutzer und Passwort eintragen."
+            val s = iservSitzung(vonHand = true)
+            val r = runCatching { s.startseite() }
+            keksMerken(s)
+            r.fold({ seite ->
+                ablage.text("iservAbgelehnt", null)
+                "✅ Angemeldet – IServ-Startseite erreicht (${Html.erster("<title>([^<]*)", seite.body)?.trim() ?: seite.url})."
+            }, { f ->
+                if (f is IServFehler.NeuerHost) hostFrage = f.host
+                "❌ " + (f.message ?: f.javaClass.simpleName)
+            })
+        }
+    }
 
     private fun codeErfragen(hinweis: String): String? {
         codeHinweis = hinweis.ifEmpty { "6-stelligen Code aus deiner Authenticator-App eingeben." }
@@ -293,7 +328,7 @@ object Kern {
             if (ablage.text("iservAbgelehnt") == iservMerkmal && !erzwingen) {
                 abwesendFehler = "IServ hat die Zugangsdaten abgelehnt – bitte prüfen."; stoerungenFehler = abwesendFehler
             } else {
-                val s = iservSitzung(vonHand = erzwingen)
+                val s = iservSitzung()
                 fun fehler(f: Throwable): String {
                     if (f is IServFehler.Zugangsdaten) ablage.text("iservAbgelehnt", iservMerkmal)
                     if (f is IServFehler.NeuerHost) hostFrage = f.host
@@ -315,6 +350,7 @@ object Kern {
                         if (q != e.stoerungQuelle) aendere { it.copy(stoerungQuelle = q) } }
                     .onFailure { stoerungenFehler = fehler(it) }
                 keksMerken(s)
+                if (abwesendFehler.isNotEmpty() || stoerungenFehler.isNotEmpty()) android.util.Log.i("IServ", iservProtokoll)
             }
         }
         if (e.aufgaben && geheim.edupool.isNotEmpty() && alt("aufgaben", 30, erzwingen)) runCatching { Aufgaben.laden(geheim.edupool, e.aufgabenFarbe) }
@@ -367,7 +403,11 @@ object Kern {
 
     // MARK: Aktionen
 
-    fun hostErlauben(h: String) { aendere { it.copy(iservHosts = (it.iservHosts + h).distinct()) }; hostFrage = null }
+    /** Fremde Anmeldeseite erlauben und gleich neu laden (wie auf dem iPhone) */
+    fun hostErlauben(h: String) {
+        aendere { it.copy(iservHosts = (it.iservHosts + h).distinct()) }; hostFrage = null
+        hintergrund.launch { moduleLaden(true) }
+    }
 
     /** Edupool verbinden: Code holen, Freigabeseite öffnen, dann abholen (Netzfehler brechen nicht ab) */
     suspend fun edupoolVerbinden(oeffne: (String) -> Unit) = withContext(Dispatchers.IO) {

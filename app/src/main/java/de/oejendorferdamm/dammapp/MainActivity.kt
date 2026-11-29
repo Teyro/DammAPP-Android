@@ -43,7 +43,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Kern.vordergrund = true
         lifecycleScope.launch { Kern.aktualisieren() }
+    }
+
+    override fun onPause() {
+        Kern.vordergrund = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

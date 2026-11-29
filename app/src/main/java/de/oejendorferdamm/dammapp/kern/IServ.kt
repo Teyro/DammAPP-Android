@@ -105,6 +105,8 @@ class IServ(val zugang: IServZugang, val erlaubteHosts: Set<String> = emptySet()
 
     // wie die iOS-App (Safari auf dem iPhone) – IServ liefert dann dieselben Seiten
     private val browser = Browser(kekse, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
+    /** Netz-Stationen dieser Sitzung (Methode, Host/Pfad, Status) – für die Fehlersuche */
+    val schritte: List<String> get() = synchronized(browser.protokoll) { browser.protokoll.toList() }
 
     fun anfrage(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), felder: List<Pair<String, String>>? = null): Seite =
         browser.anfrage(url, methode, kopf, felder?.let { Html.kodiere(it).toByteArray() }, if (felder != null) "application/x-www-form-urlencoded" else null)
