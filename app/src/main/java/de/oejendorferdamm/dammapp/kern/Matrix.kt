@@ -150,15 +150,35 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
         anfrage("/_matrix/client/v3/user/${enc(ich)}/rooms/${enc(raum)}/tags/m.favourite", if (an) "PUT" else "DELETE", token, if (an) JSONObject().put("order", 0.5) else null)
     }
 
-    /** Bild/Datei laden (mit Anmeldung, wie Element); [groesse] > 0 = Vorschaubild */
+    /**
+     * Bild/Datei laden. Reihenfolge: v1 (angemeldet) Vorschau → v1 ganz → alter v3-Weg; http(s)-Adressen direkt.
+     * Manche Profilbilder kommen nur über einen dieser Wege (z. B. kein Vorschaubild für das Format). [groesse] > 0 = Vorschaubild
+     */
     fun medien(mxc: String, groesse: Int = 0): ByteArray {
-        val p = medienPfad(mxc, groesse) ?: throw Exception("Kein Anhang")
-        val r = Request.Builder().url(SERVER + p).header("User-Agent", Netz.UA).header("Authorization", "Bearer $token").build()
-        netz.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(r).execute().use { a ->
-            if (!a.isSuccessful) throw Exception("Anhang nicht ladbar (HTTP ${a.code})")
+        if (mxc.startsWith("http")) return laden(mxc)
+        medienPfad(mxc) ?: throw Exception("keine mxc-Adresse")
+        val wege = listOfNotNull(if (groesse > 0) medienPfad(mxc, groesse) else null, medienPfad(mxc))
+        var letzter: Exception = Exception("Anhang nicht ladbar")
+        for (p in wege + wege.map { it.replace("/_matrix/client/v1/media/", "/_matrix/media/v3/") }) {
+            try { return laden(SERVER + p) } catch (e: Exception) { letzter = e }
+        }
+        throw letzter
+    }
+
+    private fun laden(url: String): ByteArray {
+        val r = Request.Builder().url(url).header("User-Agent", Netz.UA)
+        if (url.startsWith(SERVER)) r.header("Authorization", "Bearer $token")
+        netz.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(r.build()).execute().use { a ->
+            if (!a.isSuccessful) throw Exception("HTTP ${a.code}")
             return a.body?.bytes() ?: ByteArray(0)
         }
     }
+
+    /** Profil wie [profil], aber mit Fehlertext (für die Diagnose) */
+    fun profilMitFehler(id: String): Pair<Person?, String> = try {
+        val j = anfrage("/_matrix/client/v3/profile/${enc(id)}", token = token)
+        Person(id, j.optString("displayname").takeIf { it.isNotEmpty() && it != "null" } ?: lokal(id), j.optString("avatar_url").takeIf { it != "null" }.orEmpty()) to ""
+    } catch (e: Exception) { null to (e.message ?: "Fehler") }
 
     fun gelesen(raum: String, event: String) {
         runCatching { anfrage("/_matrix/client/v3/rooms/${enc(raum)}/read_markers", "POST", token, JSONObject().put("m.fully_read", event).put("m.read", event)) }

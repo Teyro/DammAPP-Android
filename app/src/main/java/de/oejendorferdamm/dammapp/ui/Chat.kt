@@ -63,7 +63,10 @@ object Chat {
     /** Profile, die der Raum nicht mitliefert (Profilbilder einzelner Personen) */
     val profile = mutableStateMapOf<String, Matrix.Person>()
     private val gefragt = HashSet<String>()
-    private var matrix: Matrix? = null
+    private var matrix by mutableStateOf<Matrix?>(null)
+    /** mxc → warum das Bild nicht kam (für die Diagnose) */
+    val bildFehler = mutableStateMapOf<String, String>()
+    val matrixJetzt get() = matrix
     private var weiter = ""
     private var getipptAm = 0L
     private var gesichertAm = 0L
@@ -156,10 +159,13 @@ object Chat {
         bilder.get(k)?.let { return it }
         // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
         val datei = java.io.File(ordner, "b-" + mxc.substringAfterLast("/").replace(Regex("[^A-Za-z0-9_-]"), "_") + "-$groesse.bin")
-        val b = withContext(Dispatchers.IO) { runCatching {
-            val d = if (groesse > 0 && datei.exists()) datei.readBytes() else (matrix ?: return@runCatching null).medien(mxc, groesse).also { if (groesse > 0) datei.writeBytes(it) }
-            android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap()
-        }.getOrNull() } ?: return null
+        if (!(groesse > 0 && datei.exists()) && matrix == null) return null
+        val r = withContext(Dispatchers.IO) { runCatching {
+            val d = if (groesse > 0 && datei.exists()) datei.readBytes() else matrix!!.medien(mxc, groesse).also { if (groesse > 0) datei.writeBytes(it) }
+            android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap() ?: throw Exception("kein lesbares Bild (${d.size} Bytes)")
+        } }
+        val b = r.getOrElse { bildFehler[mxc] = it.message ?: "Fehler"; return null }
+        bildFehler.remove(mxc)
         bilder.put(k, b); return b
     }
 
@@ -280,7 +286,8 @@ internal fun ChatBild(name: String, groesse: Int = 44, mxc: String = "", farbe: 
 /** Bild vom Chat-Server; solange es lädt: nichts */
 @Composable
 internal fun MatrixBild(mxc: String, groesse: Int, modifier: Modifier = Modifier) {
-    val b by produceState<ImageBitmap?>(null, mxc) { value = Chat.bild(mxc, groesse) }
+    // nach der Anmeldung noch einmal versuchen (aus dem Speicher gezeigt, bevor der Server da war)
+    val b by produceState<ImageBitmap?>(null, mxc, Chat.angemeldet) { value = Chat.bild(mxc, groesse) }
     b?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
 }
 
@@ -424,6 +431,7 @@ private fun ChatRaum(id: String, zurueck: () -> Unit) {
     var anhangMenue by remember { mutableStateOf(false) }
     var sendet by remember { mutableStateOf(false) }
     var laedtAelter by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf(false) }
     val liste = rememberLazyListState()
     val l = r.nachrichten.asReversed()
     val c = LocalContext.current
@@ -437,7 +445,7 @@ private fun ChatRaum(id: String, zurueck: () -> Unit) {
     LaunchedEffect(text.isEmpty()) { Chat.tippt(id, text.isNotEmpty()) }
     Scaffold(
         topBar = {
-            TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically) { ChatBild(Chat.listenName(r), 36, Chat.listenBild(r)); Spacer(Modifier.width(12.dp)); Text(Chat.listenName(r), maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            TopAppBar(title = { Row(Modifier.clip(RoundedCornerShape(20.dp)).clickable { info = true }, verticalAlignment = Alignment.CenterVertically) { ChatBild(Chat.listenName(r), 36, Chat.listenBild(r)); Spacer(Modifier.width(12.dp)); Text(Chat.listenName(r), maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = { IconButton(zurueck) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück") } })
         },
         bottomBar = {
@@ -578,8 +586,34 @@ private fun ChatRaum(id: String, zurueck: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+    if (info) ModalBottomSheet({ info = false }) { ChatInfo(r) }
     weg?.let { n ->
         AlertDialog({ weg = null }, confirmButton = { TextButton({ weg = null; scope.launch { Chat.loeschen(id, n) } }) { Text("Löschen") } },
             dismissButton = { TextButton({ weg = null }) { Text("Abbrechen") } }, title = { Text("Nachricht für alle löschen?") })
+    }
+}
+
+/** Wer ist im Chat – mit Profilbild und, falls keins kommt, warum (Diagnose für fehlende Profilbilder) */
+@Composable
+private fun ChatInfo(r: Matrix.Raum) {
+    val personen = remember(r.id) { (listOf(r.gegenueber, r.einlader) + r.helden + r.nachrichten.asReversed().map { it.absender }).filter { it.isNotEmpty() && it != Chat.ich }.distinct().take(30) }
+    val geprueft = remember { mutableStateMapOf<String, Pair<Matrix.Person?, String>>() }
+    LaunchedEffect(r.id) { val m = Chat.matrixJetzt ?: return@LaunchedEffect; personen.forEach { id -> geprueft[id] = withContext(Dispatchers.IO) { m.profilMitFehler(id) } } }
+    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text(if (r.gruppe) "Personen" else "Direktchat", style = MaterialTheme.typography.titleMedium) }
+        items(personen) { id ->
+            val mxc = Chat.bild(id, r)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ChatBild(Chat.name(id, r), 44, mxc); Spacer(Modifier.width(12.dp))
+                    Column { Text(Chat.name(id, r), style = MaterialTheme.typography.titleSmall); Text(id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                val klein = MaterialTheme.typography.labelSmall
+                Text("Im Raum: " + r.bilder[id].orEmpty().ifEmpty { "kein Bild" }, style = klein, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                geprueft[id]?.let { (p, f) -> Text("Profil: " + (p?.let { it.bild.ifEmpty { "kein Bild hinterlegt" } } ?: "Fehler – $f"), style = klein, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (mxc.isNotEmpty()) Chat.bildFehler[mxc]?.let { Text("Laden: $it", style = klein, color = MaterialTheme.colorScheme.error) }
+            }
+        }
+        item { Text("Fehlt ein Profilbild, zeigen die Zeilen darunter, ob der Chat-Server eins kennt. Ein Bildschirmfoto davon hilft bei der Fehlersuche.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 32.dp)) }
     }
 }
