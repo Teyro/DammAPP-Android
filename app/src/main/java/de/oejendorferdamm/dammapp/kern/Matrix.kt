@@ -1,5 +1,6 @@
 package de.oejendorferdamm.dammapp.kern
 
+import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,7 +17,7 @@ import java.util.concurrent.TimeUnit
  */
 class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val ich: String) {
     /** [anhang] gesetzt: Bild/Video/Audio/Datei – [text] ist dann nur Beschriftung bzw. „📷 Foto“; [antwortAuf] = Event-ID oder leer */
-    data class Nachricht(
+    @Serializable data class Nachricht(
         val id: String, val absender: String, val text: String, val zeit: Long, val verschluesselt: Boolean = false, val anhang: Anhang? = null,
         val antwortAuf: String = "", val bearbeitet: Boolean = false, val reaktionen: List<Reaktion> = emptyList(),
     ) {
@@ -24,16 +25,16 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
         val reaktionenGruppiert: List<Pair<String, List<String>>> get() = reaktionen.groupBy({ it.emoji }, { it.absender }).toList()
     }
 
-    data class Reaktion(val id: String, val absender: String, val emoji: String)
+    @Serializable data class Reaktion(val id: String, val absender: String, val emoji: String)
 
     /** Jemand aus dem Verzeichnis des Chat-Servers (Kollegium, Eltern) */
-    data class Person(val id: String, val name: String, val bild: String = "")
+    @Serializable data class Person(val id: String, val name: String, val bild: String = "")
 
-    data class Anhang(val art: String, val mxc: String, val name: String, val beschriftung: String = "", val breite: Int = 0, val hoehe: Int = 0, val vorschau: String = "") {
+    @Serializable data class Anhang(val art: String, val mxc: String, val name: String, val beschriftung: String = "", val breite: Int = 0, val hoehe: Int = 0, val vorschau: String = "") {
         val text: String get() = beschriftung.ifEmpty { when (art) { "bild" -> "📷 Foto"; "video" -> "🎬 Video"; "audio" -> "🎤 Sprachnachricht"; else -> "📎 $name" } }
     }
 
-    data class Raum(
+    @Serializable data class Raum(
         val id: String, val titel: String = "", val namen: Map<String, String> = emptyMap(), val helden: List<String> = emptyList(),
         val ungelesen: Int = 0, val verschluesselt: Boolean = false, val nachrichten: List<Nachricht> = emptyList(),
         /** angepinnt = Favorit (Tag „m.favourite“, gleich wie in Element) */ val angepinnt: Boolean = false,
@@ -346,5 +347,25 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
         }
 
         private fun JSONArray?.liste(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+    }
+}
+
+/**
+ * Zwischenspeicher des Chats: Räume mit Nachrichten und das Merkzeichen des letzten /sync – beim Öffnen sofort da,
+ * danach holt der Server nur noch das Neue. Gehört zu einem Konto ([ich]); ein anderes Konto verwirft ihn.
+ */
+@Serializable
+data class ChatSpeicher(
+    val ich: String, val weiter: String, val direkt: Map<String, List<String>>, val raeume: List<Matrix.Raum>,
+    /** nachgeladene Profile (Name, Bild) einzelner Personen */ val profile: Map<String, Matrix.Person> = emptyMap(), val version: Int = VERSION,
+) {
+    /** passt zu diesem Konto und dieser Fassung? */
+    fun gilt(fuer: String) = version == VERSION && (ich == fuer || fuer.isEmpty())
+
+    companion object {
+        const val VERSION = 1
+        /** je Raum die letzten 150 Nachrichten; Einladungen nicht (kommen beim nächsten Sync wieder) */
+        fun aus(ich: String, weiter: String, direkt: Map<String, List<String>>, raeume: List<Matrix.Raum>, profile: Map<String, Matrix.Person>) =
+            ChatSpeicher(ich, weiter, direkt, raeume.filter { !it.einladung }.map { it.copy(nachrichten = it.nachrichten.takeLast(150), tippen = emptyList()) }, profile)
     }
 }

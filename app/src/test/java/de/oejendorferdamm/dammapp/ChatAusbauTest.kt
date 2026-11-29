@@ -114,3 +114,19 @@ class FlurfunkTest {
         assertFalse(Flurfunk.imFenster(ms(28, 8, 0)))
     }
 }
+
+class ChatSpeicherTest {
+    @Test fun hinUndZurueck() {
+        val n = Matrix.Nachricht("e1", "@x:s", "Hallo", 1, anhang = Matrix.Anhang("bild", "mxc://s/b", "b.jpg"), reaktionen = listOf(Matrix.Reaktion("e2", "@y:s", "👍")))
+        val r = Matrix.Raum("!a:s", titel = "Kollegium", tippen = listOf("@x:s"), nachrichten = (0 until 200).map { n.copy(id = "e$it") })
+        val s = de.oejendorferdamm.dammapp.kern.ChatSpeicher.aus("@ich:s", "s9", mapOf("@x:s" to listOf("!a:s")), listOf(r, Matrix.Raum("!e:s", einladung = true)), mapOf("@x:s" to Matrix.Person("@x:s", "X")))
+        val json = de.oejendorferdamm.dammapp.kern.JSON.encodeToString(de.oejendorferdamm.dammapp.kern.ChatSpeicher.serializer(), s)
+        val z = de.oejendorferdamm.dammapp.kern.JSON.decodeFromString(de.oejendorferdamm.dammapp.kern.ChatSpeicher.serializer(), json)
+        assertEquals("s9", z.weiter)
+        assertEquals(listOf("!a:s"), z.raeume.map { it.id })
+        assertEquals(150, z.raeume[0].nachrichten.size)
+        assertEquals("bild", z.raeume[0].nachrichten[0].anhang?.art)
+        assertTrue(z.raeume[0].tippen.isEmpty())
+        assertTrue(z.gilt("@ich:s")); assertFalse(z.gilt("@anders:s"))
+    }
+}

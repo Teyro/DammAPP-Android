@@ -66,6 +66,31 @@ object Chat {
     private var matrix: Matrix? = null
     private var weiter = ""
     private var getipptAm = 0L
+    private var gesichertAm = 0L
+    private val ordner get() = java.io.File(Kern.app.cacheDir, "chatstand").apply { mkdirs() }
+
+    /** Letzten Stand sofort zeigen (bevor der Server antwortet); danach holt /sync nur das Neue */
+    private suspend fun ausSpeicher(ich: String) {
+        if (raeume.isNotEmpty()) return
+        val s = withContext(Dispatchers.IO) { runCatching { de.oejendorferdamm.dammapp.kern.JSON.decodeFromString<de.oejendorferdamm.dammapp.kern.ChatSpeicher>(java.io.File(ordner, "raeume.json").readText()) }.getOrNull() } ?: return
+        if (!s.gilt(ich) || raeume.isNotEmpty()) return
+        raeume = Matrix.sortiert(s.raeume); weiter = s.weiter; direkt = s.direkt
+        s.profile.forEach { (k, v) -> if (k !in profile) profile[k] = v }
+        gefragt.addAll(s.profile.keys)
+    }
+
+    /** Höchstens alle 10 Sekunden (oder [sofort]) auf die Platte */
+    suspend fun sichern(sofort: Boolean = false) {
+        val m = matrix ?: return
+        if (weiter.isEmpty() || (!sofort && System.currentTimeMillis() - gesichertAm < 10_000)) return
+        gesichertAm = System.currentTimeMillis()
+        val s = de.oejendorferdamm.dammapp.kern.ChatSpeicher.aus(m.ich, weiter, direkt, raeume, profile.toMap())
+        withContext(Dispatchers.IO) { runCatching {
+            val f = java.io.File(ordner, "raeume.json.neu")
+            f.writeText(de.oejendorferdamm.dammapp.kern.JSON.encodeToString(de.oejendorferdamm.dammapp.kern.ChatSpeicher.serializer(), s))
+            f.renameTo(java.io.File(ordner, "raeume.json"))
+        } }
+    }
     val ich get() = matrix?.ich ?: ""
     val angemeldet get() = matrix != null
 
@@ -86,15 +111,18 @@ object Chat {
         while (kotlin.coroutines.coroutineContext.isActive) {
             try {
                 val m = anmelden() ?: return
+                ausSpeicher(m.ich)
                 laedt = raeume.isEmpty()
                 val j = withContext(Dispatchers.IO) { m.sync(weiter, if (weiter.isEmpty()) 0 else 25_000) }
                 Matrix.direkt(j)?.let { direkt = it }
                 val (r, w) = Matrix.einarbeiten(j, raeume, m.ich, direkt)
                 raeume = r; weiter = w; fehler = ""; laedt = false
                 profileNachladen(m)
+                sichern()
             } catch (e: Matrix.AnmeldeFehler) {
                 if (matrix == null) { fehler = e.message ?: ""; laedt = false; return }
-                matrix = null; weiter = ""; Kern.aendereGeheim { it.copy(matrix = "") } // Token abgelaufen → neu anmelden
+                // Token abgelaufen → neu anmelden; das alte Merkzeichen gilt dann nicht mehr
+                matrix = null; weiter = ""; Kern.aendereGeheim { it.copy(matrix = "") }; java.io.File(ordner, "raeume.json").delete()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 fehler = e.message ?: "Chat nicht erreichbar"; laedt = false; delay(10_000)
@@ -126,8 +154,12 @@ object Chat {
     suspend fun bild(mxc: String, groesse: Int): ImageBitmap? {
         val k = "$mxc|$groesse"
         bilder.get(k)?.let { return it }
-        val m = matrix ?: return null
-        val b = withContext(Dispatchers.IO) { runCatching { m.medien(mxc, groesse).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }.getOrNull() } ?: return null
+        // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
+        val datei = java.io.File(ordner, "b-" + mxc.substringAfterLast("/").replace(Regex("[^A-Za-z0-9_-]"), "_") + "-$groesse.bin")
+        val b = withContext(Dispatchers.IO) { runCatching {
+            val d = if (groesse > 0 && datei.exists()) datei.readBytes() else (matrix ?: return@runCatching null).medien(mxc, groesse).also { if (groesse > 0) datei.writeBytes(it) }
+            android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap()
+        }.getOrNull() } ?: return null
         bilder.put(k, b); return b
     }
 
@@ -261,7 +293,7 @@ fun ChatSeite(zurueck: () -> Unit) {
     var suche by remember { mutableStateOf("") }
     var menue by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { Melder.chatGelesen(Kern.ablage); Chat.schleife() }
+    LaunchedEffect(Unit) { Melder.chatGelesen(Kern.ablage); try { Chat.schleife() } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { Chat.sichern(sofort = true) } } }
     BackHandler(offen != null || neu) { if (offen != null) offen = null else neu = false }
     offen?.let { id -> ChatRaum(id) { offen = null }; return }
     if (neu) { NeuerChat({ neu = false }) { neu = false; offen = it }; return }
