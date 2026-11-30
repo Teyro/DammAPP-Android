@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Seite(titel: String, zurueck: (() -> Unit)?, untertitel: String? = null, aktionen: @Composable RowScope.() -> Unit = {},
-          aktualisieren: (suspend () -> Unit)? = { Kern.aktualisieren(true) }, unten: @Composable () -> Unit = {}, inhalt: LazyListScope.() -> Unit) {
+          aktualisieren: (suspend () -> Unit)? = { Kern.aktualisieren(true) }, unten: @Composable () -> Unit = {}, knopf: @Composable () -> Unit = {}, inhalt: LazyListScope.() -> Unit) {
     val leiste = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val scope = rememberCoroutineScope()
     var zieht by remember { mutableStateOf(false) }
@@ -46,7 +46,7 @@ fun Seite(titel: String, zurueck: (() -> Unit)?, untertitel: String? = null, akt
                 navigationIcon = { zurueck?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück") } } },
                 actions = aktionen, scrollBehavior = leiste)
         },
-        bottomBar = unten) { rand ->
+        bottomBar = unten, floatingActionButton = knopf) { rand ->
         val liste = @Composable {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = rand.calculateTopPadding() + 4.dp, bottom = rand.calculateBottomPadding() + 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp), content = inhalt)

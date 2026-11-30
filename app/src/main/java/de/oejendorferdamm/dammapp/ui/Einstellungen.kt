@@ -40,6 +40,7 @@ private enum class Unterseite(val titel: String, val symbol: ImageVector, val fa
     AUSSEHEN("Aussehen und Startseite", Icons.Rounded.Palette, Color(0xFFD81B60)),
     NACHT("Wetter", Icons.Rounded.WbSunny, Color(0xFFE8710A)),
     SCHULE("Schule", Icons.Rounded.School, Color(0xFF1A73E8)),
+    KUERZEL("Kürzel-Tabelle", Icons.Rounded.Badge, Color(0xFF7B1FA2)),
     ISERV("IServ und Edupool", Icons.Rounded.Groups, Color(0xFF00897B)),
     MITTEILUNGEN("Mitteilungen", Icons.Rounded.NotificationsActive, Color(0xFFD93025)),
     WEITERES("Kalender und Region", Icons.Rounded.CalendarMonth, Color(0xFF5F6368)),
@@ -74,6 +75,7 @@ fun EinstellungenSeite(zurueck: () -> Unit) {
             Unterseite.AUSSEHEN -> aussehen()
             Unterseite.NACHT -> wetter()
             Unterseite.SCHULE -> { schule(); essen() }
+            Unterseite.KUERZEL -> kuerzelTabelle()
             Unterseite.ISERV -> iserv()
             Unterseite.MITTEILUNGEN -> mitteilungen()
             Unterseite.WEITERES -> weiteres()
@@ -89,6 +91,7 @@ private fun zusammenfassung(u: Unterseite): String {
         Unterseite.AUSSEHEN -> "Material You ${an(e.dynamischeFarben)} · ${Startseite.ordnung(e.kachelReihenfolge, e.kachelAus, true).size} Kacheln"
         Unterseite.NACHT -> e.ortName.ifEmpty { "kein Ort" }
         Unterseite.SCHULE -> listOf(e.kuerzel.ifEmpty { "kein Kürzel" }, "WebUntis ${an(e.untisAn)}", "Mensa ${an(e.mensa)}", "Obst ${an(e.obst)}").joinToString(" · ")
+        Unterseite.KUERZEL -> if (e.kollegium.isEmpty()) "leer" else "${e.kollegium.size} Namen"
         Unterseite.ISERV -> "Abwesenheiten ${an(e.abwesenheiten)} · Störungen ${an(e.stoerungen)} · Edupool ${an(e.aufgaben)}"
         Unterseite.MITTEILUNGEN -> "Störungen und Aufgaben ${an(e.mitteilungen)}"
         Unterseite.WEITERES -> "Kalender ${an(e.termine)} · ${e.bundesland}"
@@ -129,6 +132,35 @@ private fun e(f: (Einstellungen) -> Einstellungen) = Kern.aendere(f)
 private fun g(f: (Geheimnisse) -> Geheimnisse) = Kern.aendereGeheim(f)
 
 // MARK: Seiten
+
+/** Kürzel-Tabelle: Kürzel → Name, angezeigt als **STA**ke – liegt in der Nextcloud der Schule und gilt auf allen Geräten */
+private fun androidx.compose.foundation.lazy.LazyListScope.kuerzelTabelle() {
+    gruppe("Neues Kürzel", "Steht das Kürzel im Vertretungs- oder Aufteilungsplan, zeigt die App es fett mit dem Rest des Namens: „STA“ + „Stake“ → STAke. Die Tabelle liegt in der Nextcloud der Schule und gilt für alle – auf jedem Android-Gerät und iPhone.") {
+        var k by remember { mutableStateOf("") }
+        var n by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(Unit) { Kern.kuerzelAbgleichen() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(k, { k = it }, Modifier.width(96.dp), label = { Text("Kürzel") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters))
+            OutlinedTextField(n, { n = it }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words))
+        }
+        if (k.isNotBlank() && n.isNotBlank()) Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k.trim(), mapOf(k.trim() to n.trim())), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button({ val (a, b) = k to n; k = ""; n = ""; scope.launch { Kern.kuerzelAendern(a, b) } }, enabled = k.isNotBlank() && n.isNotBlank()) { Text("Hinzufügen") }
+    }
+    val t = Kern.einstellungen.kollegium
+    gruppe(if (t.isEmpty()) "Noch keine Kürzel" else "${t.size} Kürzel") {
+        val scope = rememberCoroutineScope()
+        t.keys.sortedBy { it.lowercase() }.forEach { k ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f))
+                Text(t[k].orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                IconButton({ scope.launch { Kern.kuerzelAendern(k, null) } }) { Icon(Icons.Rounded.Delete, "„$k“ löschen") }
+            }
+        }
+    }
+}
 
 private fun androidx.compose.foundation.lazy.LazyListScope.aussehen() {
     gruppe("Farben", "Material You übernimmt die Farben deines Hintergrundbilds (ab Android 12). Aus: DammAPP-Blau.") {

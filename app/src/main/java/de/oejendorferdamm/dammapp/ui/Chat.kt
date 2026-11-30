@@ -46,6 +46,8 @@ import de.oejendorferdamm.dammapp.kern.Aufgaben
 import de.oejendorferdamm.dammapp.kern.Matrix
 import de.oejendorferdamm.dammapp.kern.Zeit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -241,10 +243,19 @@ object Chat {
     suspend fun personen(text: String): List<Matrix.Person> {
         val m = matrix ?: return emptyList()
         val alle = bekannte ?: withContext(Dispatchers.IO) {
-            raeume.filter { !it.einladung }.flatMap { r -> runCatching { m.mitglieder(r.id) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+            // alle Chats gleichzeitig – nacheinander dauerte das bei vielen Chats mehrere Sekunden
+            kotlinx.coroutines.coroutineScope { raeume.filter { !it.einladung }.map { r -> async { runCatching { m.mitglieder(r.id) }.getOrDefault(emptyList()) } }.awaitAll().flatten() }.distinctBy { it.id }
         }.also { if (it.isNotEmpty()) bekannte = it }
         val lokal = alle.filter { Matrix.passt(it, text) }
-        val server = runCatching { withContext(Dispatchers.IO) { m.personen(text) } }
+        val server = runCatching { withContext(Dispatchers.IO) {
+            var s = m.personen(text)
+            // wie Element: findet der Server den ganzen Namen nicht, die Namensteile einzeln suchen und wieder filtern
+            val woerter = text.split(Regex("\\s+")).filter { it.length >= 3 }
+            if (s.isEmpty() && woerter.size > 1) s = woerter.flatMap { w -> runCatching { m.personen(w) }.getOrDefault(emptyList()).filter { Matrix.passt(it, text) } }
+            // Kennung direkt (Nummer oder @name:server): Profil holen – findet auch, wen das Verzeichnis verschweigt
+            Matrix.kennung(text, m.ich)?.takeIf { id -> s.none { it.id == id } }?.let { id -> m.profil(id)?.let { s = listOf(it) + s } }
+            s
+        } }
             .onSuccess { fehler = "" }
             .onFailure { if (lokal.isEmpty()) fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(it) }
             .getOrDefault(emptyList())
@@ -322,6 +333,11 @@ fun ChatSeite(zurueck: () -> Unit) {
     if (neu) { NeuerChat({ neu = false }) { neu = false; offen = it }; return }
     Seite("Chat", zurueck, aktualisieren = null, aktionen = {
         IconButton({ neu = true }, enabled = Chat.angemeldet) { Icon(Icons.Rounded.Edit, "Neuer Chat") }
+    }, knopf = {
+        // wie WhatsApp: grüner Stift unten rechts
+        if (Chat.angemeldet) FloatingActionButton({ neu = true }, containerColor = androidx.compose.ui.graphics.Color(0xFF25D366), contentColor = androidx.compose.ui.graphics.Color(0xFF0B3D1F)) {
+            Icon(Icons.Rounded.Edit, "Neuer Chat")
+        }
     }) {
         item {
             OutlinedTextField(suche, { suche = it }, Modifier.fillMaxWidth(), placeholder = { Text("Chats durchsuchen") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },

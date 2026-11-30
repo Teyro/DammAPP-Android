@@ -49,12 +49,12 @@ fun VertretungSeite(zurueck: () -> Unit) {
                         listOf(if (s.stunde.toIntOrNull() != null) "${s.stunde}. Stunde" else s.stunde, h).filter { it.isNotEmpty() }.joinToString(" · "))
                 }
                 p.pausen.forEach { a -> Zeile(a.pause.take(1) + ".P", Farben.aufsicht, if (a.reserve) "Aufsicht (Reserve)" else "Hofaufsicht", "${a.pause} · ${a.ort}") }
-                p.hinweise.forEach { Text("💬 $it", style = MaterialTheme.typography.bodyMedium) }
+                p.hinweise.forEach { Text(androidx.compose.ui.text.AnnotatedString("💬 ") + de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(it, Kern.einstellungen.kollegium), style = MaterialTheme.typography.bodyMedium) }
             }
         }
         if (e.flurfunk) item { FlurfunkHeuteKarte() }
         if (p.alleHinweise.isNotEmpty()) item {
-            Karte(Icons.Rounded.Campaign, Color(0xFFF9AB00), "Wichtig (für alle)") { p.alleHinweise.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) } }
+            Karte(Icons.Rounded.Campaign, Color(0xFFF9AB00), "Wichtig (für alle)") { p.alleHinweise.forEach { Text(androidx.compose.ui.text.AnnotatedString("• ") + de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(it, Kern.einstellungen.kollegium), style = MaterialTheme.typography.bodyMedium) } }
         }
         if (p.fehlen.isNotEmpty()) item { Karte(Icons.Rounded.PersonOff, Farben.fehlt, "Es fehlen (${p.fehlen.size})") { p.fehlen.forEach { Kollege(it) } } }
         if (p.ausserListe.isNotEmpty()) item { Karte(Icons.Rounded.DirectionsWalk, Farben.aufsicht, "Außer Haus") { p.ausserListe.forEach { Kollege(it) } } }
@@ -96,7 +96,8 @@ private fun StatistikKarte() {
 
 @Composable
 private fun Kollege(k: String) {
-    Row { Text(k, fontWeight = FontWeight.Bold, modifier = Modifier.width(64.dp)); Text(Kern.einstellungen.kollegium.entries.firstOrNull { it.key.equals(k, true) }?.value ?: "", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val t = Kern.einstellungen.kollegium
+    Row { Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f)); Text(de.oejendorferdamm.dammapp.kern.Kuerzel.name(k, t).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 /** Stundenplan: Tag (Schultag mit Vertretung), Woche oder Klassen (aus WebUntis) */

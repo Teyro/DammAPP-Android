@@ -143,3 +143,31 @@ class PersonenSucheTest {
         assertFalse(Matrix.gleich("@a:s", "@b:s"))
     }
 }
+
+class KuerzelTest {
+    private val t = mapOf("STA" to "Stake", "MEY" to "Meyer", "KÖ" to "Frau Köhler")
+
+    @org.junit.Test fun teile() {
+        org.junit.Assert.assertEquals("ke", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("Sta", t).second)
+        org.junit.Assert.assertEquals(" Frau Köhler", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("KÖ", t).second)
+        org.junit.Assert.assertEquals("", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("XY", t).second)
+    }
+
+    @org.junit.Test fun ersetzt() {
+        val a = de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt("Aufteilung 2a: STA, Mey und die sta", t)
+        org.junit.Assert.assertEquals("Aufteilung 2a: STAke, Meyer und die sta", a.text)
+        org.junit.Assert.assertEquals(listOf("STA", "Mey"), a.spanStyles.map { a.text.substring(it.start, it.end) })
+    }
+
+    @org.junit.Test fun abgleich() {
+        val k = de.oejendorferdamm.dammapp.kern.Kuerzel
+        org.junit.Assert.assertEquals(mapOf("STA" to "Stake", "MEY" to "Meyer"), k.zusammen(mapOf("STA" to "Stake"), mapOf("STA" to "Alt", "MEY" to "Meyer"), true))
+        org.junit.Assert.assertEquals(mapOf("STA" to "Stake"), k.zusammen(mapOf("STA" to "Stake"), mapOf("MEY" to "Meyer"), false))
+        org.junit.Assert.assertEquals(t, k.lesen(k.daten(t)))
+    }
+
+    @org.junit.Test fun kennung() {
+        org.junit.Assert.assertEquals("@12345:s5586.schuldock.de", de.oejendorferdamm.dammapp.kern.Matrix.kennung("12345", "@99:s5586.schuldock.de"))
+        org.junit.Assert.assertNull(de.oejendorferdamm.dammapp.kern.Matrix.kennung("Johanna Griese", "@99:s5586.schuldock.de"))
+    }
+}

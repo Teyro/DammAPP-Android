@@ -201,6 +201,13 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
 
         /** „@vorname.name:s5586.schuldock.de“ → „vorname.name“ */
         fun lokal(id: String) = id.removePrefix("@").substringBefore(":")
+        /** Eingabe als Kennung: „@name:server“ bleibt, eine Nummer oder ein Benutzername ohne Leerzeichen bekommt den eigenen Server */
+        fun kennung(text: String, ich: String): String? {
+            val t = text.trim().lowercase()
+            if (t.startsWith("@") && ":" in t) return t
+            if (t.length < 3 || !Regex("^[a-z0-9._=\\-]+$").matches(t) || ":" !in ich) return null
+            return "@$t:${ich.substringAfter(":")}"
+        }
         /** dieselbe Person? (Groß-/Kleinschreibung egal) */
         fun gleich(a: String, b: String) = a.equals(b, ignoreCase = true) || (lokal(a).isNotEmpty() && lokal(a).equals(lokal(b), ignoreCase = true))
 

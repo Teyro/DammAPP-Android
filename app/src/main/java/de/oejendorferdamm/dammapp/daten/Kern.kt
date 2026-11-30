@@ -131,6 +131,39 @@ object Kern {
         de.oejendorferdamm.dammapp.widget.Widgets.aktualisieren(app)
     }
 
+    // MARK: Kürzel-Tabelle (Nextcloud der Schule – gleich auf allen Geräten, auch iOS)
+
+    private val schulCloud get() = de.oejendorferdamm.dammapp.kern.Nextcloud(einstellungen.nextcloudServer, einstellungen.nextcloudBenutzer, geheim.nextcloud)
+
+    /** Stand der Nextcloud; null = nicht erreichbar (fehlt die Datei noch: leer) */
+    private fun kuerzelEntfernt(): Map<String, String>? = try { de.oejendorferdamm.dammapp.kern.Kuerzel.lesen(schulCloud.laden(de.oejendorferdamm.dammapp.kern.Kuerzel.DATEI)) }
+        catch (e: Exception) { if (e.message.orEmpty().endsWith("fehlt.")) emptyMap() else null }
+
+    suspend fun kuerzelAbgleichen() = withContext(Dispatchers.IO) {
+        if (!nextcloudBereit || vorschau) return@withContext
+        val entfernt = kuerzelEntfernt() ?: return@withContext
+        val neu = de.oejendorferdamm.dammapp.kern.Kuerzel.zusammen(entfernt, einstellungen.kollegium, ablage.text("kuerzelAbgeglichen") == null)
+        if (neu != entfernt && runCatching { schulCloud.ablegen(de.oejendorferdamm.dammapp.kern.Kuerzel.DATEI, de.oejendorferdamm.dammapp.kern.Kuerzel.daten(neu)) }.isFailure) return@withContext
+        ablage.text("kuerzelAbgeglichen", "1")
+        withContext(Dispatchers.Main) { if (neu != einstellungen.kollegium) aendere { it.copy(kollegium = neu) } }
+    }
+
+    /** Eintrag setzen (name null = löschen): sofort hier, dann in die Nextcloud */
+    // shortcut: ohne Netz bleibt die Änderung nur hier und der nächste Abgleich holt den Stand der Nextcloud zurück – reicht, solange selten offline bearbeitet wird
+    suspend fun kuerzelAendern(kuerzel: String, name: String?) {
+        val k = kuerzel.trim(); val n = name?.trim()
+        if (k.isEmpty()) return
+        aendere { e -> e.copy(kollegium = e.kollegium.filterKeys { !it.equals(k, true) } + (if (n.isNullOrEmpty()) emptyMap() else mapOf(k to n))) }
+        if (!nextcloudBereit || vorschau) return
+        val fehler = withContext(Dispatchers.IO) {
+            val t = kuerzelEntfernt() ?: return@withContext "Nextcloud nicht erreichbar – die Änderung gilt erst nur hier."
+            val neu = t.filterKeys { !it.equals(k, true) } + (if (n.isNullOrEmpty()) emptyMap() else mapOf(k to n))
+            runCatching { schulCloud.ablegen(de.oejendorferdamm.dammapp.kern.Kuerzel.DATEI, de.oejendorferdamm.dammapp.kern.Kuerzel.daten(neu)) }
+                .fold({ withContext(Dispatchers.Main) { aendere { it.copy(kollegium = neu) } }; null }, { "Kürzel-Tabelle nicht gespeichert: " + it.message })
+        }
+        fehler?.let { meldung = it }
+    }
+
     // MARK: Stundenpläne anderer
 
     var untisFavoriten by mutableStateOf<List<de.oejendorferdamm.dammapp.kern.UntisElement>>(emptyList())
@@ -211,6 +244,7 @@ object Kern {
     private suspend fun laden(erzwingen: Boolean) = coroutineScope {
         nextcloudNachruesten()
         launch { runCatching { updateSuchen() } }
+        launch { kuerzelAbgleichen() }
         val e = einstellungen; val g = geheim
         val ziel = schulTag.toString()
         val w = async { runCatching { Wetter.laden(e.lat, e.lon) }.getOrNull() }

@@ -40,6 +40,26 @@ class Nextcloud(private val server: String, private val benutzer: String, privat
         return a.bytes
     }
 
+    /** Datei ablegen: erst in die eigene Wurzel, dann an ihren Platz verschieben (eingebundene Schuldock-Ordner lehnen direkte Zwischendateien ab) */
+    fun ablegen(pfad: String, daten: ByteArray, typ: String = "application/json") {
+        fun rufe(p: String, methode: String, kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null): Int {
+            val b = okhttp3.Request.Builder().url(if (p.startsWith("http")) p else url(p)).header("Authorization", auth).header("User-Agent", Netz.UA)
+            kopf.forEach { (k, v) -> b.header(k, v) }
+            b.method(methode, koerper?.toRequestBody(typ.toMediaType()))
+            return geteilt.newCall(b.build()).execute().use { it.code }
+        }
+        val teile = pfad.split('/').filter { it.isNotEmpty() }
+        if (teile.size > 1) {
+            val m = rufe(teile.dropLast(1).joinToString("/") + "/", "MKCOL")
+            if (m !in listOf(201, 405)) throw java.io.IOException(if (m == 401) "Nextcloud: App-Passwort falsch." else "Nextcloud-Ordner: HTTP $m")
+        }
+        val tmp = "ablage-${System.currentTimeMillis()}-${teile.last()}"
+        val p = rufe(tmp, "PUT", koerper = daten)
+        if (p !in listOf(200, 201, 204)) throw java.io.IOException(if (p == 401) "Nextcloud: App-Passwort falsch." else "Hochladen: HTTP $p")
+        val v = rufe(tmp, "MOVE", mapOf("Destination" to url(pfad), "Overwrite" to "T"))
+        if (v !in listOf(201, 204)) { runCatching { rufe(tmp, "DELETE") }; throw java.io.IOException("Verschieben: HTTP $v") }
+    }
+
     companion object {
         const val PLAN_ORDNER = "DammAPP"
         private val geteilt = okhttp3.OkHttpClient.Builder().dns(Netz.dns).callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
