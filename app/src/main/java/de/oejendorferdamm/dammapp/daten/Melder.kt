@@ -80,12 +80,21 @@ object Melder {
         val j = runCatching { m.sync(seit ?: "") }.getOrNull() ?: return
         a.text("chatWeiter", j.optString("next_batch"))
         val namen = a.text("chatNamen")?.lines()?.mapNotNull { z -> z.split("\t").takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()?.toMutableMap() ?: mutableMapOf()
-        val neu = ChatMelden.neue(j, m.ich, namen)
+        val personen = a.text("chatPersonen")?.lines()?.mapNotNull { z -> z.split("\t").takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()?.toMutableMap() ?: mutableMapOf()
+        val neu = ChatMelden.neue(j, m.ich, namen) { id -> personen[id] ?: m.profil(id)?.name?.takeIf { it != Matrix.lokal(id) }?.also { personen[id] = it } }
+        a.text("chatPersonen", personen.entries.toList().takeLast(300).joinToString("\n") { "${it.key}\t${it.value}" })
         a.text("chatNamen", namen.entries.joinToString("\n") { "${it.key}\t${it.value}" })
         val jetzt = Zeit.jetzt()
         val gesammelt = a.text("chatGesammelt")?.lines()?.mapNotNull { z -> z.split("\t").takeIf { it.size == 2 }?.let { it[0] to (it[1].toIntOrNull() ?: 0) } }?.toMap()?.toMutableMap() ?: mutableMapOf()
         if (seit != null && neu.isNotEmpty()) {
-            if (ChatMelden.sofort(jetzt, frei)) neu.forEach { n -> melde(c, "chat-${n.id}", n.raum, (if (n.raum == n.absender) "" else "${n.absender}: ") + n.text, "chat", kanal = KANAL_CHAT) }
+            // im Gruppenchat: Vorname fett, dann die Nachricht
+            if (ChatMelden.sofort(jetzt, frei)) neu.forEach { n ->
+                val text = if (n.raum == n.absender) n.text else android.text.SpannableStringBuilder().apply {
+                    val v = ChatMelden.vorname(n.absender)
+                    append(v, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); append(": "); append(n.text)
+                }
+                melde(c, "chat-${n.id}", n.raum, text, "chat", kanal = KANAL_CHAT)
+            }
             else neu.forEach { gesammelt[it.raum] = (gesammelt[it.raum] ?: 0) + 1 }
         }
         if (gesammelt.isNotEmpty() && ChatMelden.faellig(jetzt, uhrzeit, a.text("chatZusammengefasst"))) {
@@ -110,7 +119,7 @@ object Melder {
         Intent(c, MainActivity::class.java).setData(Uri.parse("dammapp://$ziel")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun melde(c: Context, id: String, titel: String, text: String, ziel: String, dringend: Boolean = false, kanal: String? = null) {
+    fun melde(c: Context, id: String, titel: String, text: CharSequence, ziel: String, dringend: Boolean = false, kanal: String? = null) {
         val n = NotificationCompat.Builder(c, kanal ?: if (dringend) KANAL_DRINGEND else KANAL)
             .setSmallIcon(R.drawable.ic_mitteilung).setContentTitle(titel).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true)

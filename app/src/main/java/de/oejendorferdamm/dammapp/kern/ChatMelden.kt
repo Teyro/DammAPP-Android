@@ -11,12 +11,22 @@ object ChatMelden {
 
     data class Neu(val id: String, val raum: String, val absender: String, val text: String)
 
-    /** Neue Nachrichten anderer aus einem /sync ab „since“; [namen] = bekannte Raumnamen (Folge-Syncs liefern sie nicht mit) */
-    fun neue(j: JSONObject, ich: String, namen: MutableMap<String, String>): List<Neu> =
+    /**
+     * Neue Nachrichten anderer aus einem /sync ab „since“; [namen] = bekannte Raumnamen (Folge-Syncs liefern sie nicht mit).
+     * Folge-Syncs bringen oft auch den Namen des Absenders nicht mit (sonst stünde die Kennung da, z. B. „0bdc933b-…“) →
+     * [profil] fragt den Anzeigenamen nach (der Aufrufer merkt ihn sich).
+     */
+    fun neue(j: JSONObject, ich: String, namen: MutableMap<String, String>, profil: (String) -> String? = { null }): List<Neu> =
         Matrix.einarbeiten(j, emptyList(), ich).first.flatMap { r ->
             if (r.name != "Chat") namen[r.id] = r.name
-            r.nachrichten.filter { it.absender != ich }.map { Neu(it.id, namen[r.id] ?: r.name, r.name(it.absender), it.text) }
+            r.nachrichten.filter { it.absender != ich }.map {
+                val n = r.namen[it.absender] ?: profil(it.absender) ?: Matrix.lokal(it.absender)
+                Neu(it.id, namen[r.id] ?: r.name, n, it.text)
+            }
         }
+
+    /** „Louise Khalaf“ → „Louise“; „Eltern von Mia Muster“ bleibt ganz */
+    fun vorname(name: String) = if (name.startsWith("Eltern", ignoreCase = true)) name else name.substringBefore(" ")
 
     /** „Kollegium (3), Medien (1)“ – meiste zuerst */
     fun zusammenfassung(gesammelt: Map<String, Int>): Pair<String, String> {
