@@ -97,7 +97,7 @@ private fun StatistikKarte() {
 @Composable
 private fun Kollege(k: String) {
     val t = Kern.einstellungen.kollegium
-    Row { Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f)); Text(de.oejendorferdamm.dammapp.kern.Kuerzel.name(k, t).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Row { Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f)); if (de.oejendorferdamm.dammapp.kern.Kuerzel.name(k, t) != null) Text(k, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
 }
 
 /** Stundenplan: Tag (Schultag mit Vertretung), Woche oder Klassen (aus WebUntis) */

@@ -148,15 +148,17 @@ class KuerzelTest {
     private val t = mapOf("STA" to "Stake", "MEY" to "Meyer", "KÖ" to "Frau Köhler")
 
     @org.junit.Test fun teile() {
-        org.junit.Assert.assertEquals("ke", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("Sta", t).second)
-        org.junit.Assert.assertEquals(" Frau Köhler", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("KÖ", t).second)
-        org.junit.Assert.assertEquals("", de.oejendorferdamm.dammapp.kern.Kuerzel.teile("XY", t).second)
+        val k = de.oejendorferdamm.dammapp.kern.Kuerzel
+        org.junit.Assert.assertEquals(Triple("", "Sta", "ke"), k.teile("STA", t))
+        org.junit.Assert.assertEquals(Triple("Frau ", "Kö", "hler"), k.teile("KÖ", t))
+        org.junit.Assert.assertEquals(Triple("Sonja ", "Ho", "ffmann"), k.teile("HO", mapOf("HO" to "Sonja Hoffmann")))
+        org.junit.Assert.assertEquals(Triple("", "XY", " (Anna Berg)"), k.teile("XY", mapOf("XY" to "Anna Berg")))
     }
 
     @org.junit.Test fun ersetzt() {
         val a = de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt("Aufteilung 2a: STA, Mey und die sta", t)
-        org.junit.Assert.assertEquals("Aufteilung 2a: STAke, Meyer und die sta", a.text)
-        org.junit.Assert.assertEquals(listOf("STA", "Mey"), a.spanStyles.map { a.text.substring(it.start, it.end) })
+        org.junit.Assert.assertEquals("Aufteilung 2a: Stake, Meyer und die sta", a.text)
+        org.junit.Assert.assertEquals(listOf("Sta", "Mey"), a.spanStyles.map { a.text.substring(it.start, it.end) })
     }
 
     @org.junit.Test fun abgleich() {

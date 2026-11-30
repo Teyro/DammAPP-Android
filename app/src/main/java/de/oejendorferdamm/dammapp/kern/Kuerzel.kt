@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Kürzel-Tabelle: Kürzel → Name, für neue Kolleginnen und Kollegen. Das Kürzel steht fett, der Rest des Namens normal:
- * „STA“ + „Stake“ → **STA**ke. Liegt für alle Geräte (Android, iOS) in der Nextcloud der Schule (wie in der iOS-App).
+ * „STA“ + „Stake“ → **Sta**ke. Liegt für alle Geräte (Android, iOS) in der Nextcloud der Schule (wie in der iOS-App).
  */
 object Kuerzel {
     const val DATEI = "DammAPP/kuerzel.json"
@@ -17,14 +17,23 @@ object Kuerzel {
     fun name(k: String, t: Map<String, String>): String? =
         (t[k] ?: t.entries.firstOrNull { it.key.equals(k, true) }?.value)?.takeIf { it.isNotBlank() }
 
-    /** Fett + Rest: passt der Name zum Kürzel, nur die fehlenden Buchstaben, sonst „ Name“ */
-    fun teile(k: String, t: Map<String, String>): Pair<String, String> {
-        val n = name(k, t) ?: return k to ""
-        return if (n.length > k.length && n.startsWith(k, ignoreCase = true)) k to n.drop(k.length) else k to " $n"
+    /**
+     * Name in normaler Schreibweise, fett der Teil, der zum Kürzel passt: „STA“ + „Stake“ → **Sta**ke,
+     * „HO“ + „Sonja Hoffmann“ → Sonja **Ho**ffmann (Anfang des Nachnamens zuerst). Passt nichts: **HO** (Sonja Hoffmann)
+     */
+    fun teile(k: String, t: Map<String, String>): Triple<String, String, String> {
+        val n = name(k, t) ?: return Triple("", k, "")
+        val anfaenge = n.indices.filter { it == 0 || n[it - 1] == ' ' || n[it - 1] == '-' }
+        for (i in anfaenge.reversed()) {
+            if (i + k.length <= n.length && n.substring(i, i + k.length).equals(k, ignoreCase = true))
+                return Triple(n.substring(0, i), n.substring(i, i + k.length), n.substring(i + k.length))
+        }
+        return Triple("", k, " ($n)")
     }
 
     fun fett(k: String, t: Map<String, String>): AnnotatedString = buildAnnotatedString {
-        val (f, r) = teile(k, t)
+        val (v, f, r) = teile(k, t)
+        append(v)
         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(f) }
         append(r)
     }
