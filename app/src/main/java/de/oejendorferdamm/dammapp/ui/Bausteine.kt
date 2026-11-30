@@ -83,7 +83,7 @@ fun FarbSymbol(symbol: ImageVector, farbe: Color, groesse: Int = 30) {
 
 /** Marke links (40 dp, getönt), Titel und Untertitel */
 @Composable
-fun Zeile(marke: String, farbe: Color, titel: String, unter: String? = null, onClick: (() -> Unit)? = null, rechts: @Composable () -> Unit = {}) {
+fun Zeile(marke: String, farbe: Color, titel: String, unter: String? = null, onClick: (() -> Unit)? = null, extra: (@Composable () -> Unit)? = null, rechts: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(farbe.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
             Text(marke, color = farbe, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -92,6 +92,7 @@ fun Zeile(marke: String, farbe: Color, titel: String, unter: String? = null, onC
         Column(Modifier.weight(1f)) {
             Text(titel, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             unter?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            extra?.invoke()
         }
         rechts()
     }

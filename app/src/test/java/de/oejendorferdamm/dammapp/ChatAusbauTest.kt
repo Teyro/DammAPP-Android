@@ -173,3 +173,38 @@ class KuerzelTest {
         org.junit.Assert.assertNull(de.oejendorferdamm.dammapp.kern.Matrix.kennung("Johanna Griese", "@99:s5586.schuldock.de"))
     }
 }
+
+class FlurfunkNeuesUndMeldezeitTest {
+    private val F = de.oejendorferdamm.dammapp.kern.Flurfunk
+    private val A = de.oejendorferdamm.dammapp.kern.Abwesenheiten
+
+    @org.junit.Test fun krankePerson() {
+        org.junit.Assert.assertEquals("Beutel", F.krankePerson("Beutel hat sich krankgemeldet", "Louise Khalaf"))
+        org.junit.Assert.assertEquals("Kurz", F.krankePerson("Frau Kurz fällt heute aus, bitte 2c aufteilen", "X"))
+        org.junit.Assert.assertEquals("BEU", F.krankePerson("BEU krank", "X"))
+        org.junit.Assert.assertEquals("Sonja Hoffmann", F.krankePerson("Ich bin leider krank", "Sonja Hoffmann"))
+        org.junit.Assert.assertNull(F.krankePerson("Die 3b ist heute krank zuhause?", "X"))
+    }
+
+    @org.junit.Test fun neues() {
+        val h = listOf(de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("1", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.KRANK, "Beutel hat sich krankgemeldet", "Louise", 1000),
+            de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("2", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.KRANK, "Kruse ist krank", "A", 2000),
+            de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("3", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.VERTRETUNG, "Ich übernehme 2c", "B", 3000))
+        val n = F.neues(h, listOf("Kru"), mapOf("Kru" to "Kruse"))
+        org.junit.Assert.assertEquals(listOf("Beutel", "Kruse"), n.krank.map { it.person })
+        org.junit.Assert.assertEquals(listOf("Beutel"), n.nachtraeglich.map { it.person })
+        org.junit.Assert.assertEquals(1, n.aenderungen.size)
+    }
+
+    @org.junit.Test fun meldezeit() {
+        val csv = "Nachname;Vorname;Klasse;Beginn;Ende;Grund;Erstellt von;Erstellt am\nMuster;Mia;2a;30.11.2026;30.11.2026;krank;Eltern Muster;30.11.2026 07:12\nTest;Tom;2b;30.11.2026;01.12.2026;krank;Eltern Test;29.11.2026 19:40\n"
+        val l = A.ausCSV(csv)!!
+        org.junit.Assert.assertEquals("2026-11-30T07:12", l[0].gemeldet)
+        org.junit.Assert.assertEquals("2026-11-30", l[0].von)
+        org.junit.Assert.assertTrue(A.zuSpaet(l[0]))
+        org.junit.Assert.assertFalse(A.zuSpaet(l[1]))
+        val a = de.oejendorferdamm.dammapp.kern.Abwesenheit("x", "", "2026-11-30", "2026-11-30", "krank", gemeldet = "2026-11-30T06:29")
+        org.junit.Assert.assertFalse(A.zuSpaet(a))
+        org.junit.Assert.assertTrue(A.zuSpaet(a.copy(gemeldet = "2026-11-30T06:30")))
+    }
+}

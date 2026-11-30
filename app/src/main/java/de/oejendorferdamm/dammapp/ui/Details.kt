@@ -52,7 +52,7 @@ fun VertretungSeite(zurueck: () -> Unit) {
                 p.hinweise.forEach { Text(androidx.compose.ui.text.AnnotatedString("💬 ") + de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(it, Kern.einstellungen.kollegium), style = MaterialTheme.typography.bodyMedium) }
             }
         }
-        if (e.flurfunk) item { FlurfunkHeuteKarte() }
+        if (e.flurfunk) { item { FlurfunkNeuesKarte() }; item { FlurfunkHeuteKarte() } }
         if (p.alleHinweise.isNotEmpty()) item {
             Karte(Icons.Rounded.Campaign, Color(0xFFF9AB00), "Wichtig (für alle)") { p.alleHinweise.forEach { Text(androidx.compose.ui.text.AnnotatedString("• ") + de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(it, Kern.einstellungen.kollegium), style = MaterialTheme.typography.bodyMedium) } }
         }

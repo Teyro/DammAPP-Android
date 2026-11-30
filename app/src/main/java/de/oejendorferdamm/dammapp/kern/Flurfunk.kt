@@ -133,6 +133,49 @@ object Flurfunk {
     }
 
     /** Hinweise aus einem geladenen Raum (Zeitfenster, ohne Plauderei), neueste zuletzt */
+    // MARK: Neues aus dem Flurfunk (wie iOS)
+
+    private val keinName = setOf("ich", "sie", "er", "es", "die", "der", "das", "wer", "heute", "morgen", "klasse", "kind", "mein", "meine", "unser",
+        "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin")
+
+    /**
+     * Wer ist krank? „Beutel hat sich krankgemeldet“, „Frau Kurz fällt heute aus“, „BEU krank“ → die genannte Person;
+     * „bin krank“, „ich fehle heute“ → wer schreibt. null, wenn niemand erkennbar ist.
+     */
+    fun krankePerson(t: String, absender: String): String? {
+        Regex("""(?:(?:frau|herr|fr\.|hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)""")
+            .findAll(t).map { it.groupValues[1] }.firstOrNull { it.lowercase() !in keinName }?.let { return it }
+        Regex("""^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank""").find(t)?.groupValues?.get(1)?.takeIf { it.lowercase() !in keinName }?.let { return it }
+        return if (treffer(t, """\b(ich|bin|mich|fehle|mir)\b""")) absender else null
+    }
+
+    /** Steht [person] schon im Plan? Vergleich über Kürzel und Kürzel-Tabelle (Name → Kürzel) */
+    fun imPlan(person: String, fehlen: List<String>, kollegium: Map<String, String>): Boolean {
+        val p = person.lowercase()
+        return fehlen.any { k ->
+            val n = (Kuerzel.name(k, kollegium) ?: "").lowercase()
+            k.lowercase() == p || n.split(" ").contains(p) || (n.isNotEmpty() && n == p)
+        }
+    }
+
+    data class Krank(val person: String, val zeit: Long, val wer: String, val imPlan: Boolean, val text: String)
+    data class Neues(val krank: List<Krank> = emptyList(), val aenderungen: List<Hinweis> = emptyList(), val plan: Hinweis? = null) {
+        val leer get() = krank.isEmpty() && aenderungen.isEmpty() && plan == null
+        val nachtraeglich get() = krank.filter { !it.imPlan }
+    }
+
+    fun neues(h: List<Hinweis>, fehlen: List<String>, kollegium: Map<String, String>): Neues {
+        val krank = mutableListOf<Krank>(); val aenderungen = mutableListOf<Hinweis>(); var plan: Hinweis? = null
+        val gesehen = mutableSetOf<String>()
+        for (x in h.sortedBy { it.zeit }) when (x.art) {
+            Art.KRANK -> { val p = krankePerson(x.text, x.wer) ?: continue; if (gesehen.add(p.lowercase())) krank += Krank(p, x.zeit, x.wer, imPlan(p, fehlen, kollegium), x.text) }
+            Art.VERTRETUNG, Art.FRAGE -> aenderungen += x
+            Art.PLAN -> plan = x
+            Art.INFO -> {}
+        }
+        return Neues(krank.sortedWith(compareBy<Krank> { it.imPlan }.thenBy { it.zeit }), aenderungen, plan)
+    }
+
     fun hinweise(r: Matrix.Raum, fenster: Boolean = true, kuerzel: List<String>, namen: List<String>, klassen: List<String>): List<Hinweis> =
         r.nachrichten.filter { !fenster || imFenster(it.zeit) }.mapNotNull { hinweis(it, r.name(it.absender), kuerzel, namen, klassen) }
 

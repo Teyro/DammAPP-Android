@@ -108,6 +108,7 @@ private fun SchulKarte(oeffne: (Bereich) -> Unit) {
             v.pausen.forEach { p -> Zeile(p.pause.take(1) + ".P", Farben.aufsicht, if (p.reserve) "Aufsicht (Reserve)" else "Hofaufsicht", "${p.pause} · ${p.ort}") }
         } else Text("Noch kein Stundenplan und kein Vertretungsplan.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         FehlerText(Kern.vertretungFehler)
+        if (e.flurfunk) FlurfunkKurz()
         if (e.vertretung && e.vertretungLink.isNotEmpty()) TextButton({ oeffne(Bereich.VERTRETUNG) }, contentPadding = PaddingValues(0.dp)) {
             Text("Vertretungsplan" + (Kern.vertretung?.alleHinweise?.takeIf { it.isNotEmpty() }?.let { " · ${it.size} Bemerkungen" } ?: "") + " ›") }
         val packen = Kern.mitnehmen

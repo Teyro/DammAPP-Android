@@ -114,7 +114,7 @@ fun FlurfunkZeile(h: Flurfunk.Hinweis, datum: Boolean = false) {
 fun FlurfunkHeuteKarte() {
     LaunchedEffect(Unit) { FlurfunkStand.heuteLaden() }
     val f = FlurfunkStand
-    Karte(Icons.Rounded.Forum, Color(0xFF7B1FA2), "Flurfunk heute · experimentell") {
+    Karte(Icons.Rounded.Forum, Color(0xFF7B1FA2), "Flurfunk – ganzer Verlauf heute") {
         if (f.laedt && f.heute.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (f.fehler.isNotEmpty()) Text(f.fehler, color = MaterialTheme.colorScheme.error)
         if (!f.laedt && f.fehler.isEmpty() && f.heute.isEmpty()) Text("Heute noch nichts Wichtiges im Flurfunk.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -147,5 +147,55 @@ fun FlurfunkAuswertung() {
             zeile("Betraf dich", "${a.meins}×")
             if (a.beispiele.isNotEmpty()) { Text("Beispiele", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)); a.beispiele.forEach { FlurfunkZeile(it, datum = true) } }
         }
+    }
+}
+
+private fun uhr(ms: Long) = Instant.ofEpochMilli(ms).atZone(Zeit.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+private fun neuesHeute() = Flurfunk.neues(FlurfunkStand.heute, Kern.vertretung?.fehlen ?: emptyList(), Kern.einstellungen.kollegium)
+
+/** „Neues aus dem Flurfunk“ – kurz auf der Startseite: wer sich nach dem Plan krankgemeldet hat, was sich geändert hat */
+@Composable
+fun FlurfunkKurz() {
+    LaunchedEffect(Unit) { FlurfunkStand.heuteLaden() }
+    val n = neuesHeute()
+    if (n.nachtraeglich.isEmpty() && n.aenderungen.isEmpty()) return
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x1AE8710A)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("📡 Neues aus dem Flurfunk", style = MaterialTheme.typography.labelLarge, color = Color(0xFFE8710A), fontWeight = FontWeight.SemiBold)
+        n.nachtraeglich.forEach { k ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("🤒"); Text(de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(k.person, Kern.einstellungen.kollegium), fontWeight = FontWeight.SemiBold)
+                Text("krank · ${uhr(k.zeit)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        n.aenderungen.takeLast(3).forEach { h ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(h.art.symbol); Text(h.text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(uhr(h.zeit), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Im Vertretungsplan: aufgeräumte Übersicht über dem ganzen Verlauf */
+@Composable
+fun FlurfunkNeuesKarte() {
+    val n = neuesHeute()
+    if (n.leer) return
+    Karte(Icons.Rounded.Forum, Color(0xFFE8710A), "Neues aus dem Flurfunk") {
+        n.krank.forEach { k ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("🤒")
+                Column(Modifier.weight(1f)) {
+                    Text(de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(k.person, Kern.einstellungen.kollegium), fontWeight = FontWeight.SemiBold)
+                    Text("${uhr(k.zeit)} · ${k.wer}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(if (k.imPlan) "steht im Plan" else "nach dem Plan", Modifier.clip(RoundedCornerShape(50))
+                    .background(if (k.imPlan) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFFE8710A)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = if (k.imPlan) MaterialTheme.colorScheme.onSurfaceVariant else Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            }
+        }
+        n.aenderungen.forEach { FlurfunkZeile(it) }
+        n.plan?.let { FlurfunkZeile(it) }
+        Text("„Nach dem Plan“: im Flurfunk krankgemeldet, steht aber (noch) nicht im Vertretungsplan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

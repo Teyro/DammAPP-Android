@@ -67,7 +67,13 @@ fun AbwesendSeite(zurueck: () -> Unit) {
                         val art = Abwesenheiten.arten[a.art] ?: ("📌" to "abwesend")
                         Box(Modifier.alpha(if (aus) 0.45f else 1f)) {
                             Zeile(art.first, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, a.name,
-                                listOf(a.klasse, art.second, Abwesenheiten.zeitText(a, ziel), Abwesenheiten.gemeldetText(a) ?: "").filter { it.isNotEmpty() }.joinToString(" · "), onClick = { umschalten(a) }) {
+                                listOf(a.klasse, art.second, Abwesenheiten.zeitText(a, ziel)).filter { it.isNotEmpty() }.joinToString(" · "), onClick = { umschalten(a) },
+                                // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
+                                extra = Abwesenheiten.gemeldetText(a)?.let { g -> {
+                                    val spaet = Abwesenheiten.zuSpaet(a)
+                                    Text(if (spaet) "⚠ $g – nach 6:30" else "🕒 $g", style = MaterialTheme.typography.bodySmall,
+                                        color = if (spaet) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (spaet) FontWeight.SemiBold else null)
+                                } }) {
                                 Icon(if (aus) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (aus) "Wieder mitzählen" else "Ausgrauen", tint = MaterialTheme.colorScheme.outline)
                             }
                         }
@@ -76,6 +82,12 @@ fun AbwesendSeite(zurueck: () -> Unit) {
             }
         }
         Kern.abwesend?.let { item { Text("Stand " + Zeit.uhrzeit(it.stand), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        // Meldezeit: liefert IServ sie nicht mit, steht hier, welche Spalten es gibt (für die Fehlersuche)
+        if (liste.isNotEmpty() && liste.all { it.gemeldet == null }) item {
+            Text("IServ liefert in diesem Export keine Uhrzeit der Meldung – deshalb fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr." +
+                (Kern.abwesend?.spalten?.takeIf { it.isNotEmpty() }?.let { "\nSpalten: " + it.joinToString(" · ") } ?: ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

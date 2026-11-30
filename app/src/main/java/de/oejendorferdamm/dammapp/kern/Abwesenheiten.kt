@@ -17,7 +17,9 @@ data class Abwesenheit(val name: String, val klasse: String, val von: String, va
 
 @kotlinx.serialization.Serializable
 
-data class AbwesenheitenStand(val eintraege: List<Abwesenheit>, val stand: LocalDateTime = Zeit.jetzt())
+data class AbwesenheitenStand(val eintraege: List<Abwesenheit>, val stand: LocalDateTime = Zeit.jetzt(),
+                              /** Spaltenköpfe der Quelle – zur Diagnose, falls die Meldezeit fehlt */
+                              val spalten: List<String>? = null)
 
 /** JSON-Tabellen aus IServ: Liste von Zeilen oder {data|aaData|rows: […]} */
 internal object JsonTabelle {
@@ -40,7 +42,7 @@ object Abwesenheiten {
         "beurlaubt" to ("🏖️" to "beurlaubt"), "ohne" to ("❓" to "ohne Info"), "sonstig" to ("📌" to "abwesend"))
 
     fun laden(s: IServ, quelle: IServQuelle?): Pair<AbwesenheitenStand, IServQuelle> {
-        if (quelle != null) lesen(s.lade(quelle), quelle.spalten)?.let { return AbwesenheitenStand(imFenster(it)) to quelle }
+        if (quelle != null) { val seite = s.lade(quelle); lesen(seite, quelle.spalten)?.let { return AbwesenheitenStand(imFenster(it), spalten = kopf(seite, quelle.spalten)) to quelle } }
         val (q, l) = s.erkunde(MODUL_MUSTER, modulKandidaten) { x, sp -> lesen(x, sp) } ?: throw IServFehler.NichtGefunden("Abwesenheiten-Daten nicht gefunden.")
         return AbwesenheitenStand(imFenster(l)) to q
     }
@@ -68,9 +70,9 @@ object Abwesenheiten {
         val kopf = zeilen[0].map { it.lowercase() }
         fun sp(m: String) = kopf.indexOfFirst { Regex(m).containsMatchIn(it) }.takeIf { it >= 0 }
         val sName = sp("name|schüler|schueler|kind") ?: return null
-        val sVon = sp("von|beginn|start|datum|zeitraum|zeit|tag") ?: return null
+        val sVon = vonSpalte(kopf, "von|beginn|start|datum|zeitraum|zeit|tag") ?: return null
         val sKlasse = sp("klasse|lerngruppe"); val sBis = sp("bis|ende"); val sArt = sp("art|grund|typ|status|kategorie"); val sStd = sp("stunde")
-        val sGem = sp(MELDE_SPALTE)?.takeIf { it != sVon }
+        val sGem = meldeIndex(zeilen[0], zeilen, sVon)
         return zeilen.drop(1).mapNotNull { z ->
             if (z.size <= maxOf(sName, sVon)) return@mapNotNull null
             val daten = Html.alle("""(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?)""", z[sVon])
@@ -88,9 +90,9 @@ object Abwesenheiten {
         fun sp(m: String) = kopf.indexOfFirst { Regex(m).containsMatchIn(it) }.takeIf { it >= 0 }
         val sVor = sp("^vorname"); val sNach = sp("^nachname|^familienname"); val sName = sp("name|schüler|schueler")
         if (sName == null && sNach == null) return null
-        val sVon = sp("von|beginn|start|zeitraum|abwesenheitszeit|datum") ?: return null
+        val sVon = vonSpalte(kopf, "von|beginn|start|zeitraum|abwesenheitszeit|datum") ?: return null
         val sKlasse = sp("klasse|lerngruppe"); val sBis = sp("bis|ende"); val sArt = sp("art|grund|typ|status|kategorie|entschuldig"); val sStd = sp("stunde")
-        val sGem = sp(MELDE_SPALTE)?.takeIf { it != sVon }
+        val sGem = meldeIndex(zeilen[0], zeilen, sVon)
         fun f(z: List<String>, i: Int?) = i?.let { z.getOrNull(it) } ?: ""
         return zeilen.drop(1).mapNotNull { z ->
             val daten = Html.alle("""(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?|\d{4}-\d{2}-\d{2})""", f(z, sVon))
@@ -100,6 +102,31 @@ object Abwesenheiten {
             val bis = (if (sBis != null) datum(f(z, sBis)) else null) ?: daten.getOrNull(1)?.let(::datum) ?: von
             Abwesenheit(name, f(z, sKlasse), von, bis, art(f(z, sArt)), if (sStd != null) f(z, sStd) else uhrzeit(f(z, sVon)), sGem?.let { zeitpunkt(f(z, it)) })
         }
+    }
+
+    /** Spaltenköpfe einer Quelle (JSON: aus der Modulseite, CSV: erste Zeile, HTML: erste Tabellenzeile) */
+    fun kopf(s: IServ.Seite, spalten: List<String>): List<String> {
+        if (spalten.isNotEmpty()) return spalten
+        val body = s.body.trim()
+        if (!body.startsWith("<")) Html.csv(body).firstOrNull()?.takeIf { it.size > 1 }?.let { return it }
+        return Html.tabellen(body).firstOrNull()?.firstOrNull()?.zellen ?: emptyList()
+    }
+
+    /** Beginn der Abwesenheit – nie die Spalte der Meldung („Erstellt von“, „Meldezeit“) */
+    fun vonSpalte(kopf: List<String>, m: String) = kopf.indexOfFirst { Regex(m).containsMatchIn(it) && !Regex(MELDE_SPALTE).containsMatchIn(it) }.takeIf { it >= 0 }
+
+    /** Spalte mit dem Zeitpunkt der Meldung: „Erstellt am“, nicht „Erstellt von“ – bevorzugt eine, in der Uhrzeiten stehen */
+    fun meldeIndex(kopf: List<String>, zeilen: List<List<String>>, ausser: Int?): Int? {
+        val k = kopf.indices.filter { i -> i != ausser && Regex(MELDE_SPALTE, RegexOption.IGNORE_CASE).containsMatchIn(kopf[i]) &&
+            !Regex("""\bvon\b|durch|\bby\b|benutzer|person|name""", RegexOption.IGNORE_CASE).containsMatchIn(kopf[i]) }
+        return k.firstOrNull { i -> zeilen.drop(1).take(30).any { Regex("""\d{1,2}:\d{2}""").containsMatchIn(it.getOrNull(i) ?: "") } } ?: k.firstOrNull()
+    }
+
+    /** Zu spät gemeldet: am ersten Fehltag ab [grenze] („06:30“) oder erst danach – vorher (auch am Vorabend) ist in Ordnung */
+    fun zuSpaet(a: Abwesenheit, grenze: String = "06:30"): Boolean {
+        val g = a.gemeldet?.takeIf { it.length >= 16 } ?: return false
+        val tag = g.take(10); val uhr = g.takeLast(5)
+        return tag > a.von || (tag == a.von && uhr >= grenze)
     }
 
     /** „12.10.2026“, „12.10.“, „2026-10-12…“ → ISO-Tag */
