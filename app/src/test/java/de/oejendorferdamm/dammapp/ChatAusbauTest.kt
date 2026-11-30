@@ -230,3 +230,12 @@ class FlurfunkPlausibelTest {
         org.junit.Assert.assertFalse(F.istPlanung("Christian Normann", F.planer("Yvonne, Louise, Sonja")))
     }
 }
+
+class MitgliederTest {
+    @org.junit.Test fun admin() {
+        org.junit.Assert.assertEquals("Christian Normann" to true, de.oejendorferdamm.dammapp.ui.ohneAdmin("Christian Normann-Admin"))
+        org.junit.Assert.assertEquals("Jörn Westphal" to true, de.oejendorferdamm.dammapp.ui.ohneAdmin("Jörn Westphal Admin"))
+        org.junit.Assert.assertEquals("Viviane Haist" to false, de.oejendorferdamm.dammapp.ui.ohneAdmin("Viviane Haist"))
+        org.junit.Assert.assertEquals("Admin" to false, de.oejendorferdamm.dammapp.ui.ohneAdmin("Admin"))
+    }
+}

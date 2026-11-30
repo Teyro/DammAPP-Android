@@ -329,7 +329,7 @@ fun ChatSeite(zurueck: () -> Unit) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { Melder.chatGelesen(Kern.ablage); try { Chat.schleife() } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { Chat.sichern(sofort = true) } } }
     BackHandler(offen != null || neu) { if (offen != null) offen = null else neu = false }
-    offen?.let { id -> ChatRaum(id) { offen = null }; return }
+    offen?.let { id -> ChatRaum(id, wechseln = { offen = it }) { offen = null }; return }
     if (neu) { NeuerChat({ neu = false }) { neu = false; offen = it }; return }
     Seite("Chat", zurueck, aktualisieren = null, aktionen = {
         IconButton({ neu = true }, enabled = Chat.angemeldet) { Icon(Icons.Rounded.Edit, "Neuer Chat") }
@@ -452,7 +452,7 @@ private val TAPBACKS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 /** Ein Gespräch: eigene Blasen in der Primärfarbe rechts, andere links; lange drücken = Reaktion, Antworten, Bearbeiten, Löschen */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRaum(id: String, zurueck: () -> Unit) {
+private fun ChatRaum(id: String, wechseln: (String) -> Unit = {}, zurueck: () -> Unit) {
     val r = Chat.raeume.firstOrNull { it.id == id } ?: run { LaunchedEffect(Unit) { zurueck() }; return }
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
@@ -618,34 +618,95 @@ private fun ChatRaum(id: String, zurueck: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
-    if (info) ModalBottomSheet({ info = false }) { ChatInfo(r) }
+    if (info) ModalBottomSheet({ info = false }) { ChatInfo(r) { neu -> info = false; if (neu != r.id) wechseln(neu) } }
     weg?.let { n ->
         AlertDialog({ weg = null }, confirmButton = { TextButton({ weg = null; scope.launch { Chat.loeschen(id, n) } }) { Text("Löschen") } },
             dismissButton = { TextButton({ weg = null }) { Text("Abbrechen") } }, title = { Text("Nachricht für alle löschen?") })
     }
 }
 
-/** Wer ist im Chat – mit Profilbild und, falls keins kommt, warum (Diagnose für fehlende Profilbilder) */
+/** „Christian Normann-Admin“ → ("Christian Normann", true) – IServ hängt Admin-Konten „-Admin“ an */
+internal fun ohneAdmin(name: String): Pair<String, Boolean> {
+    val m = Regex("""^(.*?)[\s-]+admin$""", RegexOption.IGNORE_CASE).find(name.trim())
+    return if (m != null && m.groupValues[1].isNotBlank()) m.groupValues[1].trim() to true else name to false
+}
+
+/**
+ * Mitglieder eines Chats: alle vom Chat-Server (nicht nur, wer zuletzt geschrieben hat), alphabetisch, mit Bild und Suche.
+ * Antippen öffnet den Direktchat. Die technischen Angaben (Kennung, Bild-Adressen) stehen eingeklappt unten – für die Fehlersuche.
+ */
 @Composable
-private fun ChatInfo(r: Matrix.Raum) {
-    val personen = remember(r.id) { (listOf(r.gegenueber, r.einlader) + r.helden + r.nachrichten.asReversed().map { it.absender }).filter { it.isNotEmpty() && it != Chat.ich }.distinct().take(30) }
+private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var mitglieder by remember(r.id) { mutableStateOf<List<Matrix.Person>?>(null) }
+    var suche by remember { mutableStateOf("") }
+    var technik by remember { mutableStateOf(false) }
+    var oeffnet by remember { mutableStateOf<String?>(null) }
     val geprueft = remember { mutableStateMapOf<String, Pair<Matrix.Person?, String>>() }
-    LaunchedEffect(r.id) { val m = Chat.matrixJetzt ?: return@LaunchedEffect; personen.forEach { id -> geprueft[id] = withContext(Dispatchers.IO) { m.profilMitFehler(id) } } }
-    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(if (r.gruppe) "Personen" else "Direktchat", style = MaterialTheme.typography.titleMedium) }
-        items(personen) { id ->
-            val mxc = Chat.bild(id, r)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ChatBild(Chat.name(id, r), 44, mxc); Spacer(Modifier.width(12.dp))
-                    Column { Text(Chat.name(id, r), style = MaterialTheme.typography.titleSmall); Text(id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                val klein = MaterialTheme.typography.labelSmall
-                Text("Im Raum: " + r.bilder[id].orEmpty().ifEmpty { "kein Bild" }, style = klein, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                geprueft[id]?.let { (p, f) -> Text("Profil: " + (p?.let { it.bild.ifEmpty { "kein Bild hinterlegt" } } ?: "Fehler – $f"), style = klein, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (mxc.isNotEmpty()) Chat.bildFehler[mxc]?.let { Text("Laden: $it", style = klein, color = MaterialTheme.colorScheme.error) }
+    LaunchedEffect(r.id) {
+        val m = Chat.matrixJetzt ?: return@LaunchedEffect
+        // alle Mitglieder; klappt das nicht, wenigstens die aus dem Raum bekannten
+        mitglieder = withContext(Dispatchers.IO) { runCatching { m.mitglieder(r.id) }.getOrNull() }
+            ?: (listOf(r.gegenueber, r.einlader) + r.helden + r.nachrichten.map { it.absender }).filter { it.isNotEmpty() && it != Chat.ich }.distinct()
+                .map { Matrix.Person(it, Chat.name(it, r), Chat.bild(it, r)) }
+    }
+    val alle = (mitglieder ?: emptyList()).filter { !Matrix.gleich(it.id, Chat.ich) }
+        .map { p -> p.copy(name = p.name.ifEmpty { Chat.name(p.id, r) }, bild = p.bild.ifEmpty { Chat.bild(p.id, r) }) }
+        .sortedBy { ohneAdmin(it.name).first.lowercase() }
+    val liste = if (suche.isBlank()) alle else alle.filter { Matrix.passt(it, suche) }
+    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChatBild(Chat.listenName(r), 72, Chat.listenBild(r))
+                Text(Chat.listenName(r), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                Text(when { mitglieder == null -> "Mitglieder laden …"; r.gruppe -> "${alle.size + 1} Mitglieder"; else -> "Direktchat" },
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item { Text("Fehlt ein Profilbild, zeigen die Zeilen darunter, ob der Chat-Server eins kennt. Ein Bildschirmfoto davon hilft bei der Fehlersuche.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 32.dp)) }
+        if (alle.size > 8) item {
+            OutlinedTextField(suche, { suche = it }, Modifier.fillMaxWidth(), placeholder = { Text("Mitglied suchen") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                singleLine = true, shape = RoundedCornerShape(28.dp))
+        }
+        if (mitglieder == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        items(liste, key = { it.id }) { p ->
+            val (name, admin) = ohneAdmin(p.name)
+            ListItem(
+                modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = oeffnet == null) {
+                    oeffnet = p.id
+                    scope.launch { Chat.chatMit(p)?.let(oeffne); oeffnet = null }
+                },
+                leadingContent = { ChatBild(name, 44, p.bild) },
+                headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = Matrix.lesbareKennung(p.id)?.let { k -> { Text(k, maxLines = 1) } },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (admin) Text("Admin", Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        if (oeffnet == p.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.ChatBubbleOutline, "Nachricht an $name", tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+        }
+        if (mitglieder != null && liste.isEmpty()) item { Text(if (suche.isBlank()) "Keine weiteren Mitglieder." else "Niemand gefunden.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (Chat.fehler.isNotEmpty()) item { Text(Chat.fehler, color = MaterialTheme.colorScheme.error) }
+        // Fehlersuche (Profilbilder): eingeklappt
+        item {
+            TextButton({ technik = !technik; if (technik) scope.launch { val m = Chat.matrixJetzt ?: return@launch; liste.take(30).forEach { p -> geprueft[p.id] = withContext(Dispatchers.IO) { m.profilMitFehler(p.id) } } } }) {
+                Text(if (technik) "Technische Details ausblenden" else "Technische Details")
+            }
+        }
+        if (technik) items(liste.take(30), key = { "t" + it.id }) { p ->
+            val klein = MaterialTheme.typography.labelSmall
+            val farbe = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(ohneAdmin(p.name).first, style = MaterialTheme.typography.labelLarge)
+                Text(p.id, style = klein, color = farbe)
+                Text("Im Raum: " + r.bilder[p.id].orEmpty().ifEmpty { "kein Bild" }, style = klein, color = farbe)
+                geprueft[p.id]?.let { (x, f) -> Text("Profil: " + (x?.let { it.bild.ifEmpty { "kein Bild hinterlegt" } } ?: "Fehler – $f"), style = klein, color = farbe) }
+                if (p.bild.isNotEmpty()) Chat.bildFehler[p.bild]?.let { Text("Laden: $it", style = klein, color = MaterialTheme.colorScheme.error) }
+            }
+        }
+        item { Spacer(Modifier.height(32.dp)) }
     }
 }
