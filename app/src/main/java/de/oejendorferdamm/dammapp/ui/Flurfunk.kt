@@ -73,10 +73,10 @@ object FlurfunkStand {
     }
 
     /** Mo–Fr 7:30–9:30 der letzten [wochen] Wochen auswerten */
-    suspend fun auswerten(wochen: Long = 4) {
+    suspend fun auswerten(wochen: Long = 9) {
         val e = Kern.einstellungen
         laden { m ->
-            val r = Flurfunk.verlauf(m, raum(m, e.flurfunkRaum), Flurfunk.tagBeginn(Zeit.heute().minusWeeks(wochen), 0), 80)
+            val r = Flurfunk.verlauf(m, raum(m, e.flurfunkRaum), Flurfunk.tagBeginn(Zeit.heute().minusWeeks(wochen), 0), 200)
             val (k, n, kl) = ich(e)
             auswertung = Flurfunk.auswerten(Flurfunk.hinweise(r, true, k, n, kl), r.nachrichten.count { Flurfunk.imFenster(it.zeit) })
         }
@@ -85,13 +85,15 @@ object FlurfunkStand {
 
 /** Eine Zeile: Art, Uhrzeit, wer, Text, Klassen/Stunden; „betrifft dich“ rot */
 @Composable
-fun FlurfunkZeile(h: Flurfunk.Hinweis, datum: Boolean = false) {
+fun FlurfunkZeile(h: Flurfunk.Hinweis, datum: Boolean = false, planung: Boolean = false) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(h.art.symbol)
             Text(h.art.titel, style = MaterialTheme.typography.titleSmall)
+            if (planung) Text("Planung", Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF7B1FA2)).padding(horizontal = 6.dp, vertical = 1.dp),
+                color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             if (h.meins) Text("betrifft dich", Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFD93025)).padding(horizontal = 6.dp, vertical = 1.dp),
                 color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
@@ -151,7 +153,8 @@ fun FlurfunkAuswertung() {
 }
 
 private fun uhr(ms: Long) = Instant.ofEpochMilli(ms).atZone(Zeit.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
-private fun neuesHeute() = Flurfunk.neues(FlurfunkStand.heute, Kern.vertretung?.fehlen ?: emptyList(), Kern.einstellungen.kollegium)
+private fun planer() = Flurfunk.planer(Kern.einstellungen.flurfunkPlaner)
+private fun neuesHeute() = Flurfunk.neues(FlurfunkStand.heute, Kern.vertretung?.fehlen ?: emptyList(), Kern.einstellungen.kollegium, planer())
 
 /** „Neues aus dem Flurfunk“ – kurz auf der Startseite: wer sich nach dem Plan krankgemeldet hat, was sich geändert hat */
 @Composable
@@ -187,14 +190,16 @@ fun FlurfunkNeuesKarte() {
                 Text("🤒")
                 Column(Modifier.weight(1f)) {
                     Text(de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(k.person, Kern.einstellungen.kollegium), fontWeight = FontWeight.SemiBold)
-                    Text("${uhr(k.zeit)} · ${k.wer}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${uhr(k.zeit)} · ${k.wer}" + (if (k.vonPlanung) " · Vertretungsplanung" else "") + (if (k.sicher) "" else " · unsicher"),
+                        style = MaterialTheme.typography.bodySmall, color = if (k.sicher) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFE8710A))
                 }
                 Text(if (k.imPlan) "steht im Plan" else "nach dem Plan", Modifier.clip(RoundedCornerShape(50))
                     .background(if (k.imPlan) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFFE8710A)).padding(horizontal = 8.dp, vertical = 2.dp),
                     color = if (k.imPlan) MaterialTheme.colorScheme.onSurfaceVariant else Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
         }
-        n.aenderungen.forEach { FlurfunkZeile(it) }
+        n.aenderungen.forEach { FlurfunkZeile(it, planung = Flurfunk.istPlanung(it.wer, planer())) }
+        if (n.wiederDa.isNotEmpty()) Text("✅ Wieder da: " + n.wiederDa.joinToString(", "), color = Color(0xFF188038))
         n.plan?.let { FlurfunkZeile(it) }
         Text("„Nach dem Plan“: im Flurfunk krankgemeldet, steht aber (noch) nicht im Vertretungsplan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

@@ -84,6 +84,8 @@ data class Einstellungen(
     /** Experimentell: Flurfunk-Chat für den Vertretungsplan auswerten; [flurfunkRaum] = Name des Raums */
     val flurfunk: Boolean = false,
     val flurfunkRaum: String = "Flurfunk",
+    /** Wer den Vertretungsplan macht – deren Nachrichten im Flurfunk zählen mehr (Vornamen oder Namen, mit Komma getrennt) */
+    val flurfunkPlaner: String = "Yvonne, Louise, Sonja",
     // Startseite
     val kachelReihenfolge: List<String> = emptyList(),
     val kachelAus: List<String> = emptyList(),

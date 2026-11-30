@@ -190,7 +190,8 @@ class FlurfunkNeuesUndMeldezeitTest {
         val h = listOf(de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("1", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.KRANK, "Beutel hat sich krankgemeldet", "Louise", 1000),
             de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("2", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.KRANK, "Kruse ist krank", "A", 2000),
             de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis("3", de.oejendorferdamm.dammapp.kern.Flurfunk.Art.VERTRETUNG, "Ich übernehme 2c", "B", 3000))
-        val n = F.neues(h, listOf("Kru"), mapOf("Kru" to "Kruse"))
+        val n = F.neues(h, listOf("Kru"), mapOf("Kru" to "Kruse", "Beu" to "Beutel"), listOf("Louise"))
+        org.junit.Assert.assertTrue(n.krank[0].vonPlanung && n.krank[0].sicher)
         org.junit.Assert.assertEquals(listOf("Beutel", "Kruse"), n.krank.map { it.person })
         org.junit.Assert.assertEquals(listOf("Beutel"), n.nachtraeglich.map { it.person })
         org.junit.Assert.assertEquals(1, n.aenderungen.size)
@@ -206,5 +207,26 @@ class FlurfunkNeuesUndMeldezeitTest {
         val a = de.oejendorferdamm.dammapp.kern.Abwesenheit("x", "", "2026-11-30", "2026-11-30", "krank", gemeldet = "2026-11-30T06:29")
         org.junit.Assert.assertFalse(A.zuSpaet(a))
         org.junit.Assert.assertTrue(A.zuSpaet(a.copy(gemeldet = "2026-11-30T06:30")))
+    }
+}
+
+class FlurfunkPlausibelTest {
+    private val F = de.oejendorferdamm.dammapp.kern.Flurfunk
+    private fun h(t: String, wer: String = "A", z: Long = 0) = de.oejendorferdamm.dammapp.kern.Flurfunk.Hinweis(t, de.oejendorferdamm.dammapp.kern.Flurfunk.Art.KRANK, t, wer, z)
+    private val k = mapOf("Beu" to "Beutel", "Kru" to "Kruse")
+
+    @org.junit.Test fun plausibel() {
+        org.junit.Assert.assertTrue(F.neues(listOf(h("Müller ist krank")), emptyList(), k).krank.isEmpty())
+        org.junit.Assert.assertFalse(F.neues(listOf(h("Müller ist krank", "Louise Khalaf")), emptyList(), k, listOf("Louise")).krank.isEmpty())
+        org.junit.Assert.assertNull(F.krankePerson("Ist Beutel heute krank?", "A"))
+        org.junit.Assert.assertNull(F.krankePerson("Beutel ist morgen krank", "A"))
+        org.junit.Assert.assertNull(F.krankePerson("In der 2c sind viele Kinder krank", "A"))
+        org.junit.Assert.assertEquals("Sonja Hoffmann", F.krankePerson("Mein Kind ist krank, ich bleibe zu Hause", "Sonja Hoffmann"))
+        val n = F.neues(listOf(h("Beutel ist krank"), h("Beutel ist wieder da", "B", 60)), emptyList(), k)
+        org.junit.Assert.assertTrue(n.krank.isEmpty()); org.junit.Assert.assertEquals(listOf("Beutel"), n.wiederDa)
+        val z = F.neues(listOf(h("Kruse ist krank"), h("Kruse hat sich krankgemeldet", "Yvonne Muster", 60)), emptyList(), k, listOf("Yvonne"))
+        org.junit.Assert.assertEquals(1, z.krank.size); org.junit.Assert.assertTrue(z.krank[0].vonPlanung && z.krank[0].sicher)
+        org.junit.Assert.assertTrue(F.istPlanung("Louise Khalaf", F.planer("Yvonne, Louise, Sonja")))
+        org.junit.Assert.assertFalse(F.istPlanung("Christian Normann", F.planer("Yvonne, Louise, Sonja")))
     }
 }

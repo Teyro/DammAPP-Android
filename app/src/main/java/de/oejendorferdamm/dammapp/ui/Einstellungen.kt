@@ -331,7 +331,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mitteilungen() {
     }
     gruppe("Flurfunk · experimentell", "Liest morgens den Flurfunk-Chat mit: Krankmeldungen, „Wer kann …?“, wer übernimmt und das Foto des Plans stehen dann im Vertretungsplan unter „Flurfunk heute“ – was dich (Kürzel, Name, deine Klassen) betrifft, steht oben. Bleibt alles auf dem Gerät.") {
         Schalter("Flurfunk für den Vertretungsplan nutzen", x.flurfunk) { an -> e { it.copy(flurfunk = an) } }
-        if (x.flurfunk) { Feld("Name des Chats", x.flurfunkRaum) { v -> e { it.copy(flurfunkRaum = v.trim().ifEmpty { "Flurfunk" }) } }; FlurfunkAuswertung() }
+        if (x.flurfunk) {
+            Feld("Name des Chats", x.flurfunkRaum) { v -> e { it.copy(flurfunkRaum = v.trim().ifEmpty { "Flurfunk" }) } }
+            Feld("Vertretungsplanung (zählt mehr)", x.flurfunkPlaner) { v -> e { it.copy(flurfunkPlaner = v) } }
+            FlurfunkAuswertung()
+        }
     }
     gruppe("System") {
         val c = LocalContext.current

@@ -55,6 +55,8 @@ object Flurfunk {
         if (anhang != null && (anhang.art == "bild" || anhang.name.lowercase().endsWith(".pdf"))) return Art.PLAN
         if (treffer(t, "vertretungsplan|v-?plan|\\bplan (ist|hängt|kommt)")) return Art.PLAN
         if (treffer(t, "kann jemand|könnte jemand|wer kann|wer könnte|hat jemand|braucht jemand|suche (jemand|vertretung)|brauche (jemand|vertretung|hilfe)")) return Art.FRAGE
+        // „wieder da“ zählt mit, damit eine frühere Krankmeldung aufgehoben werden kann
+        if (treffer(t, """wieder\s+(da|gesund|fit)|doch\s+da|kommt\s+doch""")) return Art.KRANK
         if (treffer(t, "krank|erkrankt|\\bfehle\\b|fällt aus|bin (heute )?(nicht da|raus)|kann heute nicht|arzt|fieber|migräne|magen|bleibe? zu ?hause|kind ist krank|\\bAU\\b")) return Art.KRANK
         if (treffer(t, "übernehm|vertret|spring\\w* ein|mach(e)? ich|nehme ich|bin ich (drin|da)|gehe ich|aufgeteilt|aufteilen|zusammengelegt|tausch")) return Art.VERTRETUNG
         return if (klassen(t).isEmpty() && stunden(t).isEmpty()) null else Art.INFO
@@ -136,44 +138,87 @@ object Flurfunk {
     // MARK: Neues aus dem Flurfunk (wie iOS)
 
     private val keinName = setOf("ich", "sie", "er", "es", "die", "der", "das", "wer", "heute", "morgen", "klasse", "kind", "mein", "meine", "unser",
-        "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin")
+        "unsere", "jemand", "leider", "auch", "noch", "frau", "herr", "hallo", "guten", "liebe", "info", "kollege", "kollegin",
+        "schüler", "schülerin", "mama", "papa", "mutter", "vater", "tochter", "sohn", "wir", "ihr", "man", "alle", "keiner")
+    private const val VERB = """(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)"""
+
+    private fun erster(muster: String, t: String) = Regex(muster).findAll(t).map { it.groupValues[1] }.firstOrNull { it.lowercase() !in keinName }
 
     /**
      * Wer ist krank? „Beutel hat sich krankgemeldet“, „Frau Kurz fällt heute aus“, „BEU krank“ → die genannte Person;
-     * „bin krank“, „ich fehle heute“ → wer schreibt. null, wenn niemand erkennbar ist.
+     * „bin krank“, „ich fehle heute“ → wer schreibt. null bei Fragen, anderen Tagen, Kindern oder wenn niemand erkennbar ist.
      */
     fun krankePerson(t: String, absender: String): String? {
-        Regex("""(?:(?:frau|herr|fr\.|hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|hat\s+sich|hat|fehlt|fällt|meldet\s+sich|bleibt|kommt)\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)""")
-            .findAll(t).map { it.groupValues[1] }.firstOrNull { it.lowercase() !in keinName }?.let { return it }
-        Regex("""^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank""").find(t)?.groupValues?.get(1)?.takeIf { it.lowercase() !in keinName }?.let { return it }
-        return if (treffer(t, """\b(ich|bin|mich|fehle|mir)\b""")) absender else null
+        if (t.trim().endsWith("?")) return null
+        if (treffer(t, """\b(morgen|gestern|nächste woche|übermorgen)\b""") && !treffer(t, """\bheute\b""")) return null
+        if (treffer(t, """\b(kind(er)?|schüler(in|innen)?|tochter|sohn)\b[^.!?\n]{0,25}krank""") && !treffer(t, """\b(mein|meine)\s+(kind|tochter|sohn)\b""")) return null
+        if (treffer(t, """\b(nicht\s+(mehr\s+)?krank|wieder\s+(da|gesund|fit)|doch\s+da)\b""")) return null
+        erster("""(?:(?:Frau|Herr|Fr\.|Hr\.)\s+)?([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+$VERB\b[^.!?\n]{0,30}?(?:krank|fehlt|aus\b|nicht)""", t)?.let { return it }
+        erster("""^\s*([A-ZÄÖÜ][A-Za-zÄÖÜäöü]{1,3})\s*(?::|-|–)?\s*krank""", t)?.let { return it }
+        return if (treffer(t, """\b(ich|bin|mich|fehle|mir|mein(e)?\s+(kind|tochter|sohn))\b""")) absender else null
     }
+
+    /** „Beutel ist wieder da“, „Kurz kommt doch“ → wer wieder da ist (hebt eine frühere Krankmeldung auf) */
+    fun wiederDa(t: String, absender: String): String? {
+        if (!treffer(t, """\b(wieder\s+(da|gesund|fit)|doch\s+da|kommt\s+doch|nicht\s+(mehr\s+)?krank)\b""")) return null
+        return erster("""([A-ZÄÖÜ][A-Za-zÄÖÜäöüß-]{1,20})\s+(?:ist|kommt|bin)\b""", t) ?: if (treffer(t, """\b(ich|bin)\b""")) absender else null
+    }
+
+    private val TRENNER = Regex("""[\s-]+""")
+
+    /** Schreibt hier jemand aus der Vertretungsplanung? [planer] = Vornamen bzw. Namen („Yvonne, Louise, Sonja“) */
+    fun istPlanung(wer: String, planer: List<String>): Boolean {
+        val w = wer.lowercase().split(TRENNER)
+        return planer.any { p -> val t = p.lowercase().split(TRENNER).filter { it.isNotEmpty() }; t.isNotEmpty() && t.all { it in w } }
+    }
+
+    fun planer(text: String) = text.split(Regex("""[,;\n]""")).map { it.trim() }.filter { it.isNotEmpty() }
 
     /** Steht [person] schon im Plan? Vergleich über Kürzel und Kürzel-Tabelle (Name → Kürzel) */
     fun imPlan(person: String, fehlen: List<String>, kollegium: Map<String, String>): Boolean {
         val p = person.lowercase()
-        return fehlen.any { k ->
-            val n = (Kuerzel.name(k, kollegium) ?: "").lowercase()
-            k.lowercase() == p || n.split(" ").contains(p) || (n.isNotEmpty() && n == p)
-        }
+        return fehlen.any { k -> val n = (Kuerzel.name(k, kollegium) ?: "").lowercase(); k.lowercase() == p || n.split(" ").contains(p) || (n.isNotEmpty() && n == p) }
     }
 
-    data class Krank(val person: String, val zeit: Long, val wer: String, val imPlan: Boolean, val text: String)
-    data class Neues(val krank: List<Krank> = emptyList(), val aenderungen: List<Hinweis> = emptyList(), val plan: Hinweis? = null) {
+    /** Kennen wir die Person? (Kürzel oder ein Namensteil aus der Kürzel-Tabelle) */
+    fun bekannt(person: String, kollegium: Map<String, String>): Boolean {
+        val p = person.lowercase()
+        return kollegium.any { (k, n) -> k.lowercase() == p || n.lowercase().split(" ").contains(p) || n.lowercase() == p }
+    }
+
+    /** [gewicht] 0…5: Planung +2, bekannte Person +1, selbst gemeldet +1, eindeutiges Wort +1, zweite Meldung +1 */
+    data class Krank(val person: String, val zeit: Long, val wer: String, val imPlan: Boolean, val text: String, val vonPlanung: Boolean = false, val gewicht: Int = 1) {
+        val sicher get() = gewicht >= 3
+    }
+    data class Neues(val krank: List<Krank> = emptyList(), val wiederDa: List<String> = emptyList(), val aenderungen: List<Hinweis> = emptyList(), val plan: Hinweis? = null) {
         val leer get() = krank.isEmpty() && aenderungen.isEmpty() && plan == null
         val nachtraeglich get() = krank.filter { !it.imPlan }
     }
 
-    fun neues(h: List<Hinweis>, fehlen: List<String>, kollegium: Map<String, String>): Neues {
-        val krank = mutableListOf<Krank>(); val aenderungen = mutableListOf<Hinweis>(); var plan: Hinweis? = null
-        val gesehen = mutableSetOf<String>()
-        for (x in h.sortedBy { it.zeit }) when (x.art) {
-            Art.KRANK -> { val p = krankePerson(x.text, x.wer) ?: continue; if (gesehen.add(p.lowercase())) krank += Krank(p, x.zeit, x.wer, imPlan(p, fehlen, kollegium), x.text) }
-            Art.VERTRETUNG, Art.FRAGE -> aenderungen += x
-            Art.PLAN -> plan = x
-            Art.INFO -> {}
+    fun neues(h: List<Hinweis>, fehlen: List<String>, kollegium: Map<String, String>, planer: List<String> = emptyList()): Neues {
+        val krank = mutableListOf<Krank>(); val wieder = mutableListOf<String>(); val aenderungen = mutableListOf<Hinweis>(); var plan: Hinweis? = null
+        for (x in h.sortedBy { it.zeit }) {
+            val planung = istPlanung(x.wer, planer)
+            val zurueck = wiederDa(x.text, x.wer)
+            if (zurueck != null) { krank.removeAll { it.person.equals(zurueck, true) }; wieder += zurueck; continue }
+            when (x.art) {
+                Art.KRANK -> {
+                    val p = krankePerson(x.text, x.wer) ?: continue
+                    val selbst = p == x.wer; val kennt = bekannt(p, kollegium)
+                    // Plausibilität: mit Kürzel-Tabelle nur bekannte Namen – außer selbst gemeldet oder von der Planung
+                    if (kollegium.isNotEmpty() && !kennt && !selbst && !planung) continue
+                    var g = (if (planung) 2 else 0) + (if (kennt) 1 else 0) + (if (selbst) 1 else 0)
+                    if (treffer(x.text, """krankgemeldet|krank gemeldet|fällt\s+(heute\s+)?aus|ist\s+(heute\s+)?krank|bin\s+(heute\s+)?krank|\bAU\b""")) g++
+                    val i = krank.indexOfFirst { it.person.equals(p, true) }
+                    if (i >= 0) krank[i] = krank[i].copy(gewicht = minOf(5, maxOf(krank[i].gewicht, g) + 1), vonPlanung = krank[i].vonPlanung || planung)
+                    else krank += Krank(p, x.zeit, x.wer, imPlan(p, fehlen, kollegium), x.text, planung, minOf(5, g))
+                }
+                Art.VERTRETUNG, Art.FRAGE -> aenderungen += x
+                Art.PLAN -> plan = x
+                Art.INFO -> if (planung) aenderungen += x   // Hinweise der Planung sind immer wichtig
+            }
         }
-        return Neues(krank.sortedWith(compareBy<Krank> { it.imPlan }.thenBy { it.zeit }), aenderungen, plan)
+        return Neues(krank.sortedWith(compareBy<Krank> { it.imPlan }.thenByDescending { it.gewicht }.thenBy { it.zeit }), wieder, aenderungen, plan)
     }
 
     fun hinweise(r: Matrix.Raum, fenster: Boolean = true, kuerzel: List<String>, namen: List<String>, klassen: List<String>): List<Hinweis> =
