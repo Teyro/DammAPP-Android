@@ -201,6 +201,8 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
 
         /** „@vorname.name:s5586.schuldock.de“ → „vorname.name“ */
         fun lokal(id: String) = id.removePrefix("@").substringBefore(":")
+        /** Benutzername zum Anzeigen – null, wenn es nur eine technische Kennung ist (UUID oder Nummer wie bei Schuldock) */
+        fun lesbareKennung(id: String): String? = lokal(id).takeUnless { Regex("^([0-9a-fA-F]{8}-[0-9a-fA-F-]{20,}|[0-9]+)$").matches(it) }
         /** Eingabe als Kennung: „@name:server“ bleibt, eine Nummer oder ein Benutzername ohne Leerzeichen bekommt den eigenen Server */
         fun kennung(text: String, ich: String): String? {
             val t = text.trim().lowercase()

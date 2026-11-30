@@ -440,7 +440,7 @@ private fun NeuerChat(zurueck: () -> Unit, geoeffnet: (String) -> Unit) {
                 },
                 leadingContent = { ChatBild(p.name, mxc = p.bild) },
                 headlineContent = { Text(p.name) },
-                supportingContent = { Text(Matrix.lokal(p.id)) },
+                supportingContent = Matrix.lesbareKennung(p.id)?.let { k -> { Text(k) } },
                 trailingContent = { if (oeffnet == p.id) CircularProgressIndicator(Modifier.size(24.dp)) },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
         }
