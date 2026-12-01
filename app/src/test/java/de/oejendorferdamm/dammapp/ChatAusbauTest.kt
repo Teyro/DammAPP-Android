@@ -239,3 +239,22 @@ class MitgliederTest {
         org.junit.Assert.assertEquals("Admin" to false, de.oejendorferdamm.dammapp.ui.ohneAdmin("Admin"))
     }
 }
+
+class AbwesenheitGruppenTest {
+    private val A = de.oejendorferdamm.dammapp.kern.Abwesenheiten
+    private fun a(n: String, k: String = "") = de.oejendorferdamm.dammapp.kern.Abwesenheit(n, k, "2026-12-01", "2026-12-01", "krank")
+
+    @org.junit.Test fun gruppiert() {
+        val g = A.gruppiert(listOf(a("Mia Muster"), a("Sonja Hoffmann"), a("Tom Test", "10a"), a("Ida Ohne")), mapOf("mia muster" to "2b", "sonja hoffmann" to "Lehrkraft"))
+        org.junit.Assert.assertEquals(listOf("2b", "10a", "Lehrkraft", "Ohne Zuordnung"), g.map { it.first })
+    }
+
+    @org.junit.Test fun detailseite() {
+        val html = "<dl><dt>Name</dt><dd>Sonja Hoffmann</dd><dt>Klasse/Information</dt><dd></dd><dt>Abwesenheitszeit</dt><dd>30.11.2026 - 01.12.2026</dd>" +
+            "<dt>Erstellt von</dt><dd>Sonja Hoffmann</dd><dt>Erstellt am</dt><dd> 30.11.2026 05:46 </dd></dl>"
+        val d = de.oejendorferdamm.dammapp.kern.AbwesenheitenDetails.aus(html)!!
+        org.junit.Assert.assertEquals("Sonja Hoffmann", d.name); org.junit.Assert.assertEquals("2026-11-30", d.von); org.junit.Assert.assertEquals("2026-11-30T05:46", d.gemeldet)
+        val links = de.oejendorferdamm.dammapp.kern.AbwesenheitenDetails.links("<a href=\"/iserv/absence/1234\">x</a> <a href=\"/iserv/absence/1234/edit\">e</a> {\"url\":\"\\/iserv\\/absence\\/show\\/5678\"}", "https://schule.de/iserv/absence")
+        org.junit.Assert.assertEquals(listOf("https://schule.de/iserv/absence/1234", "https://schule.de/iserv/absence/show/5678"), links)
+    }
+}

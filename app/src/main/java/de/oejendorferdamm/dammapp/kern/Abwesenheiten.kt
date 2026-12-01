@@ -180,6 +180,22 @@ object Abwesenheiten {
     }
 
     /** Ausgegraut? (Name steht in [aus], ohne Groß/Klein und Leerzeichen am Rand) */
+    /** Schlüssel für die Zuordnung von Hand */
+    fun gruppenSchluessel(a: Abwesenheit) = a.name.trim().lowercase()
+    const val OHNE_ZUORDNUNG = "Ohne Zuordnung"
+
+    /** Gruppe eines Eintrags: von Hand zugeordnet, sonst die Klasse aus IServ, sonst „Ohne Zuordnung“ */
+    fun gruppe(a: Abwesenheit, zuordnung: Map<String, String>) = zuordnung[gruppenSchluessel(a)]?.takeIf { it.isNotBlank() } ?: a.klasse.trim().ifEmpty { OHNE_ZUORDNUNG }
+
+    /** Nach Gruppen sortiert: Klassen natürlich (2a, 2b, 10a), dann Lehrkräfte und Sonstiges, „Ohne Zuordnung“ zuletzt */
+    fun gruppiert(l: List<Abwesenheit>, zuordnung: Map<String, String>): List<Pair<String, List<Abwesenheit>>> {
+        fun rang(n: String) = when { n == OHNE_ZUORDNUNG -> 3; n.firstOrNull()?.isDigit() == true -> 0; n.lowercase().startsWith("lehr") -> 1; else -> 2 }
+        fun natuerlich(n: String) = Regex("""^(\d+)(.*)$""").find(n)?.let { it.groupValues[1].padStart(4, '0') + it.groupValues[2].lowercase() } ?: n.lowercase()
+        return l.groupBy { gruppe(it, zuordnung) }.toList()
+            .sortedWith(compareBy<Pair<String, List<Abwesenheit>>> { rang(it.first) }.thenBy { natuerlich(it.first) })
+            .map { (g, e) -> g to e.sortedBy { it.name.lowercase() } }
+    }
+
     fun ausgegraut(a: Abwesenheit, aus: List<String>) = aus.any { it.trim().equals(a.name.trim(), ignoreCase = true) }
 
     /** Personen in einer Plan-Zeile: „Wa+Hoff (8:30-12:15)“ = 2 */
@@ -230,4 +246,57 @@ object Abwesenheiten {
 
     /** Sichtschutz: nur Vorname + Initiale („Mia K.“) */
     fun kurzName(n: String): String { val t = n.split(" "); return if (t.size > 1) "${t[0]} ${t.last().take(1)}." else n }
+}
+
+// MARK: Meldezeit aus den Detailseiten („Erstellt am 30.11.2026 05:46“) – der Export enthält sie nicht (wie iOS)
+
+/** Was eine Detailseite verrät; einmal gelesen, wird sie gemerkt (die Erstellzeit ändert sich nie) */
+@kotlinx.serialization.Serializable
+data class AbwesenheitDetail(val name: String, val von: String, val gemeldet: String?)
+
+object AbwesenheitenDetails {
+    /** Links auf einzelne Abwesenheiten (…/absence/123, …/show/abc-…) aus einer Liste, einer Datenantwort oder einem Skript */
+    fun links(body: String, von: String): List<String> {
+        val b = body.replace("\\/", "/")   // JSON schreibt \/ statt /
+        val muster = """(?:href=["']|["'])((?:https?://[^"'\s<>]+)?/iserv/[^"'\s<>]*(?:absence|abwesen)[^"'\s<>]*/(?:show/|view/|detail/)?[0-9a-f-]{1,40})/?["']"""
+        return Html.alle(muster, b).map { Html.absolut(Html.entities(it), von) }
+            .filter { !IServ.aendert(it) && !Regex("""export|csv|\.json""", RegexOption.IGNORE_CASE).containsMatchIn(it) }.distinct()
+    }
+
+    /** Text direkt nach einer Beschriftung („Erstellt am“ → „30.11.2026 05:46“) – egal ob dt/dd, th/td, label/div */
+    fun wert(beschriftung: String, html: String): String? {
+        val r = Regex(""">\s*$beschriftung\s*:?\s*<""", RegexOption.IGNORE_CASE).find(html) ?: return null
+        // ab dem „<“ hinter der Beschriftung: der nächste nicht leere Textknoten ist der Wert
+        val rest = html.substring(r.range.last).take(3000)
+        return Regex(""">([^<]+)<""").findAll(rest).map { Html.entities(it.groupValues[1]).trim() }.firstOrNull { it.isNotEmpty() }
+    }
+
+    /** Detailseite lesen: Name, erster Tag, Meldezeit („Erstellt am“, sonst „Erstellt von … am …“ im Protokoll) */
+    fun aus(html: String): AbwesenheitDetail? {
+        val name = wert("Name", html) ?: return null
+        val von = (wert("Abwesenheitszeit", html) ?: wert("Zeitraum", html) ?: wert("Beginn", html))?.let { Abwesenheiten.datum(it) } ?: return null
+        val gemeldet = wert("Erstellt am", html)?.let { Abwesenheiten.zeitpunkt(it) }
+            ?: Html.erster("""Erstellt von[^<]{0,80}?am\s+(\d{1,2}\.\d{1,2}\.\d{4}\s+\d{1,2}:\d{2})""", Html.text(html))?.let { Abwesenheiten.zeitpunkt(it) }
+        return AbwesenheitDetail(Html.nameSchoen(name), von, gemeldet)
+    }
+
+    /** Fehlende Meldezeiten aus den Detailseiten ergänzen; [bekannt] (URL → Detail) wird ergänzt zurückgegeben. Höchstens [max] neue Seiten je Lauf. */
+    fun ergaenzen(s: IServ, quelle: IServQuelle, liste: List<Abwesenheit>, bekannt: Map<String, AbwesenheitDetail>, max: Int = 40): Pair<List<Abwesenheit>, Map<String, AbwesenheitDetail>> {
+        if (liste.none { it.gemeldet == null }) return liste to bekannt
+        val links = mutableListOf<String>()
+        runCatching { s.lade(quelle) }.getOrNull()?.let { links += links(it.body, it.url) }
+        // die Modulseite (Liste mit Links), wenn die Quelle eine Daten- oder CSV-Adresse ist
+        for (u in listOf(quelle.referer, s.basis + "/iserv/absence")) if (u.isNotEmpty() && links.isEmpty()) runCatching { s.hole(u) }.getOrNull()?.let { links += links(it.body, it.url) }
+        val b = bekannt.toMutableMap(); var neu = 0
+        for (l in links.distinct()) {
+            if (b.containsKey(l) || neu >= max) continue
+            neu++
+            runCatching { s.hole(l) }.getOrNull()?.takeIf { it.status < 400 }?.let { seite -> aus(seite.body)?.let { b[l] = it } }
+        }
+        val ergebnis = liste.map { a ->
+            if (a.gemeldet != null) a
+            else b.values.firstOrNull { it.von == a.von && it.name.equals(a.name, true) && it.gemeldet != null }?.let { a.copy(gemeldet = it.gemeldet) } ?: a
+        }
+        return ergebnis to b
+    }
 }

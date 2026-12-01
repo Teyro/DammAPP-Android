@@ -58,6 +58,8 @@ data class Einstellungen(
     val abwesendKlassen: String = "",
     /** Ausgegraut: stehen in der Liste, zählen aber nicht mit */
     val abwesendAus: List<String> = emptyList(),
+    /** Von Hand zugeordnet: Name (klein) → Gruppe („2b“, „Lehrkraft“ …) – nur zum Sortieren, bleibt auf dem Gerät */
+    val abwesendGruppen: Map<String, String> = emptyMap(),
     /** Nextcloud der Schule (WebDAV): Untis-Sicherung – das App-Passwort liegt in [Geheimnisse] */
     val nextcloudServer: String = "",
     val nextcloudBenutzer: String = "",

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,32 +53,21 @@ fun AbwesendSeite(zurueck: () -> Unit) {
                     if (planDa) Text("IServ: ${zaehlt.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text("Antippen graut aus: steht weiter in der Liste, zählt aber nicht mit. Noch einmal antippen holt zurück.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Lange drücken: einer Klasse oder „Lehrkraft“ zuordnen (nur zum Sortieren, bleibt auf diesem Gerät) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (Kern.abwesendFehler.isNotEmpty()) item { FehlerText(Kern.abwesendFehler) }
-        fun umschalten(a: Abwesenheit) = Kern.aendere { x ->
-            if (Abwesenheiten.ausgegraut(a, x.abwesendAus)) x.copy(abwesendAus = x.abwesendAus.filterNot { it.trim().equals(a.name.trim(), ignoreCase = true) })
-            else x.copy(abwesendAus = x.abwesendAus + a.name)
+        fun zuordnen(a: Abwesenheit, g: String?) = Kern.aendere { x ->
+            val k = Abwesenheiten.gruppenSchluessel(a)
+            x.copy(abwesendGruppen = if (g.isNullOrBlank()) x.abwesendGruppen - k else x.abwesendGruppen + (k to g.trim()))
         }
-        val ganz = zaehlt.filter { !it.stundenweise }; val std = zaehlt.filter { it.stundenweise }
-        listOf(Triple("Ganztägig", ganz, false), Triple("Einzelne Stunden", std, false), Triple("Ausgegraut – zählt nicht", grau, true)).forEach { (titel, l, aus) ->
-            if (l.isNotEmpty()) item {
+        fun mitzaehlen(a: Abwesenheit) = Kern.aendere { x -> x.copy(abwesendAus = x.abwesendAus.filterNot { it.trim().equals(a.name.trim(), ignoreCase = true) }) }
+        // nach Klasse bzw. von Hand zugeordneter Gruppe sortiert – niemand verschwindet
+        val gruppen = Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen).map { (g, l) -> Triple("$g (${l.size})", l, false) } +
+            (if (grau.isNotEmpty()) listOf(Triple("Ausgegraut – zählt nicht", grau, true)) else emptyList())
+        gruppen.forEach { (titel, l, aus) ->
+            item(key = "g$titel") {
                 Karte(Icons.Rounded.PersonOff, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, titel) {
-                    l.forEach { a ->
-                        val art = Abwesenheiten.arten[a.art] ?: ("📌" to "abwesend")
-                        Box(Modifier.alpha(if (aus) 0.45f else 1f)) {
-                            Zeile(art.first, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, a.name,
-                                listOf(a.klasse, art.second, Abwesenheiten.zeitText(a, ziel)).filter { it.isNotEmpty() }.joinToString(" · "), onClick = { umschalten(a) },
-                                // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
-                                extra = Abwesenheiten.gemeldetText(a)?.let { g -> {
-                                    val spaet = Abwesenheiten.zuSpaet(a)
-                                    Text(if (spaet) "⚠ $g – nach 6:30" else "🕒 $g", style = MaterialTheme.typography.bodySmall,
-                                        color = if (spaet) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (spaet) FontWeight.SemiBold else null)
-                                } }) {
-                                Icon(if (aus) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (aus) "Wieder mitzählen" else "Ausgrauen", tint = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                    }
+                    l.forEach { a -> AbwesendZeile(a, ziel, aus, e.klassenListe, e.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)], { zuordnen(a, it) }, { mitzaehlen(a) }) }
                 }
             }
         }
@@ -365,5 +355,49 @@ private fun AufgabeDetail(a: Aufgabe) {
             } }
         }
         item { Spacer(Modifier.navigationBarsPadding()) }
+    }
+}
+
+
+/** Eine abwesende Person – lange drücken: zuordnen (Klasse, Lehrkraft, eigene Gruppe) oder ausgrauen mit Rückfrage */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun AbwesendZeile(a: Abwesenheit, ziel: java.time.LocalDate, aus: Boolean, klassen: List<String>, jetzt: String?, zuordnen: (String?) -> Unit, mitzaehlen: () -> Unit) {
+    val art = Abwesenheiten.arten[a.art] ?: ("📌" to "abwesend")
+    var menue by remember { mutableStateOf(false) }
+    var fragen by remember { mutableStateOf(false) }
+    var eigene by remember { mutableStateOf<String?>(null) }
+    Box(Modifier.alpha(if (aus) 0.45f else 1f).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = {}, onLongClick = { menue = true }, onLongClickLabel = "Zuordnen oder ausgrauen")) {
+        Zeile(art.first, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, a.name,
+            listOf(a.klasse, art.second, Abwesenheiten.zeitText(a, ziel), if (a.stundenweise) "einzelne Stunden" else "").filter { it.isNotEmpty() }.joinToString(" · "),
+            // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
+            extra = Abwesenheiten.gemeldetText(a)?.let { g -> {
+                val spaet = Abwesenheiten.zuSpaet(a)
+                Text(if (spaet) "⚠ $g – nach 6:30" else "🕒 $g", style = MaterialTheme.typography.bodySmall,
+                    color = if (spaet) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (spaet) FontWeight.SemiBold else null)
+            } }) {
+            if (aus) Icon(Icons.Rounded.VisibilityOff, null, tint = MaterialTheme.colorScheme.outline)
+        }
+        DropdownMenu(menue, { menue = false }) {
+            Text("Zuordnen", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            (klassen + "Lehrkraft").forEach { g ->
+                DropdownMenuItem({ Text(g) }, { menue = false; zuordnen(g) }, trailingIcon = { if (g == jetzt) Icon(Icons.Rounded.Check, null) })
+            }
+            DropdownMenuItem({ Text("Andere …") }, { menue = false; eigene = jetzt ?: "" })
+            if (jetzt != null) DropdownMenuItem({ Text("Zuordnung entfernen") }, { menue = false; zuordnen(null) })
+            HorizontalDivider()
+            if (aus) DropdownMenuItem({ Text("Wieder mitzählen") }, { menue = false; mitzaehlen() }, leadingIcon = { Icon(Icons.Rounded.Visibility, null) })
+            else DropdownMenuItem({ Text("Ausgrauen …") }, { menue = false; fragen = true }, leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) })
+        }
+    }
+    if (fragen) AlertDialog({ fragen = false }, title = { Text("„${a.name}“ ausgrauen?") }, text = { Text("Steht weiter in der Liste, zählt aber nicht mit.") },
+        confirmButton = { TextButton({ fragen = false; Kern.aendere { x -> x.copy(abwesendAus = x.abwesendAus + a.name) } }) { Text("Ja, ausgrauen") } },
+        dismissButton = { TextButton({ fragen = false }) { Text("Nein") } })
+    eigene?.let { t ->
+        var text by remember { mutableStateOf(t) }
+        AlertDialog({ eigene = null }, title = { Text("Gruppe") },
+            text = { OutlinedTextField(text, { text = it.take(20) }, placeholder = { Text("z. B. 2b oder Lehrkraft") }, singleLine = true) },
+            confirmButton = { TextButton({ eigene = null; zuordnen(text) }) { Text("Sichern") } },
+            dismissButton = { TextButton({ eigene = null }) { Text("Abbrechen") } })
     }
 }
