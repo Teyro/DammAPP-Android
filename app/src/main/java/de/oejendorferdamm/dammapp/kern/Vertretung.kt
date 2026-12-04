@@ -270,6 +270,7 @@ object Vertretung {
             if (i <= kopfI || titel.isEmpty() || t.startsWith("wichtig")) continue
             p.belegt += z.drop(1).count { it.text.isNotEmpty() }
             val geteilt = z.drop(1).filter { it.text == "A" }.flatMap { c -> kopf.filter { it.von < c.bis && it.bis > c.von }.map { it.text } }
+                .filterNot { it.replace(" ", "").lowercase().startsWith("vs") }   // die VSK wird niemals aufgeteilt
             if (geteilt.isNotEmpty()) {
                 val nr = titel.trim('.', ' ')
                 val liste = p.aufteilung.getOrPut(nr) { mutableListOf() }
