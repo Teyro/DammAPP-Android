@@ -150,7 +150,7 @@ object Vertretung {
 
     /** Datum nur, wenn es im Dateinamen steht („3. Mittwoch 411“ = 4.11., „Freitag_09.10.“) */
     fun nameDatum(name: String, zeitMs: Long): String? {
-        var n = name.replace(Regex("(?i)\\.docx"), "")
+        var n = name.replace(Regex("(?i)\\.(docx|odt)$"), "")
         n = n.replace(Regex("""^\s*\d\.\s*"""), "")
         var t = 0; var m = 0
         val r1 = Regex("""\d{1,2}\.\d{1,2}""").find(n)
@@ -170,22 +170,99 @@ object Vertretung {
             val z = treffer("""<d:getlastmodified>([^<]*)</d:getlastmodified>""", r).firstOrNull() ?: return@mapNotNull null
             val zeit = runCatching { ZonedDateTime.parse(z, f).toInstant().toEpochMilli() }.getOrNull() ?: return@mapNotNull null
             val name = java.net.URLDecoder.decode(href.trimEnd('/').substringAfterLast('/').replace("+", "%2B"), "UTF-8")
-            if (!name.lowercase().endsWith(".docx") || name.startsWith("~$")) null else name to zeit
+            // Word oder LibreOffice (.odt); Sperrdateien der Programme nicht
+            if (!(name.lowercase().endsWith(".docx") || name.lowercase().endsWith(".odt")) || name.startsWith("~$") || name.startsWith(".~lock")) null else name to zeit
         }.sortedByDescending { it.second }
     }
 
-    /** word/document.xml aus der .docx */
+    /** word/document.xml aus der .docx bzw. content.xml aus der .odt (in Word-Form, siehe odtAlsWord) */
     fun dokument(b: ByteArray): String? = try {
         ZipInputStream(b.inputStream()).use { z ->
             var e = z.nextEntry
             var erg: String? = null
             while (e != null) {
                 if (e.name == "word/document.xml") { erg = String(z.readBytes(), Charsets.UTF_8); break }
+                if (e.name == "content.xml") { erg = odtAlsWord(String(z.readBytes(), Charsets.UTF_8)); break }
                 e = z.nextEntry
             }
             erg
         }
     } catch (_: Exception) { null }
+
+    // MARK: OpenDocument (.odt, LibreOffice)
+
+    /**
+     * content.xml einer .odt in dieselbe Form wie word/document.xml bringen (w:tbl/w:tr/w:tc mit Breite, w:p) – so gilt die ganze
+     * Auswertung unverändert (wie in der iOS-App). Breiten aus den Spalten-Stilen (sonst gleich breit), verbundene Zellen bekommen
+     * die Breite aller Rasterspalten, senkrecht verdeckte Zellen bleiben als leere Zelle stehen (Lage stimmt).
+     */
+    fun odtAlsWord(xml: String): String {
+        fun zahl(muster: String, s: String) = treffer(muster, s).firstOrNull()?.toIntOrNull()
+        val breiten = HashMap<String, Int>()
+        for (m in Regex("""<style:style style:name="([^"]+)" style:family="table-column"[^>]*>([\s\S]*?)</style:style>""").findAll(xml)) {
+            Regex("""style:column-width="([\d.]+)(cm|mm|in|pt)"""").find(m.groupValues[2])?.let { w ->
+                val v = w.groupValues[1].toDoubleOrNull() ?: return@let
+                breiten[m.groupValues[1]] = (v * when (w.groupValues[2]) { "cm" -> 567.0; "mm" -> 56.7; "in" -> 1440.0; else -> 20.0 }).toInt()
+            }
+        }
+        fun absaetze(s: String) = treffer("""<text:(?:p|h)(?: [^>]*)?>([\s\S]*?)</text:(?:p|h)>""", s).joinToString("") { inneres ->
+            // Entitäten bleiben wie im Original (text() löst sie auf)
+            "<w:p><w:r><w:t>" + inneres.replace(Regex("""<text:s(?: [^>]*)?/>|<text:tab/>|<text:line-break/>"""), " ").replace(Regex("<[^>]+>"), "") + "</w:t></w:r></w:p>"
+        }
+        fun tabelle(t: String): String {
+            val raster = ArrayList<Int>()
+            for (a in treffer("""<table:table-column([^>]*)/?>""", t)) {
+                val stil = treffer("""table:style-name="([^"]+)"""", a).firstOrNull()
+                repeat((zahl("""table:number-columns-repeated="(\d+)"""", a) ?: 1).coerceAtMost(200)) { raster.add(stil?.let { breiten[it] } ?: 1000) }
+            }
+            fun breite(von: Int, n: Int) = (von until von + n).sumOf { raster.getOrElse(it) { 1000 } }
+            val aus = StringBuilder("<w:tbl>")
+            for (zeile in treffer("""<table:table-row(?: [^>]*)?>([\s\S]*?)</table:table-row>""", t)) {
+                aus.append("<w:tr>")
+                var spalte = 0; var verbundenBis = 0
+                for (z in Regex("""<table:(table-cell|covered-table-cell)((?:[^>/]|/(?!>))*)(?:/>|>([\s\S]*?)</table:\1>)""").findAll(zeile)) {
+                    val attr = z.groupValues[2]
+                    repeat((zahl("""table:number-columns-repeated="(\d+)"""", attr) ?: 1).coerceAtMost(200)) {
+                        if (z.groupValues[1] == "covered-table-cell") {
+                            // waagerecht verbunden: steckt schon in der Breite der Zelle davor; senkrecht: leere Zelle
+                            if (spalte >= verbundenBis) aus.append("<w:tc><w:tcPr><w:tcW w:w=\"${breite(spalte, 1)}\"/></w:tcPr></w:tc>")
+                        } else {
+                            val span = (zahl("""table:number-columns-spanned="(\d+)"""", attr) ?: 1).coerceAtLeast(1)
+                            aus.append("<w:tc><w:tcPr><w:tcW w:w=\"${breite(spalte, span)}\"/></w:tcPr>").append(absaetze(z.groupValues[3])).append("</w:tc>")
+                            verbundenBis = spalte + span
+                        }
+                        spalte += 1
+                    }
+                }
+                aus.append("</w:tr>")
+            }
+            return aus.append("</w:tbl>").toString()
+        }
+        val body = xml.substringAfter("<office:body>", xml)
+        // Tabellen und Absätze dazwischen in der Reihenfolge des Dokuments
+        val aus = StringBuilder("<w:document><w:body>")
+        var rest = body
+        while (true) {
+            val a = Regex("<table:table [^>]*>").find(rest) ?: break
+            val e = rest.indexOf("</table:table>", a.range.last + 1).takeIf { it >= 0 } ?: break
+            aus.append(absaetze(rest.substring(0, a.range.first))).append(tabelle(rest.substring(a.range.last + 1, e)))
+            rest = rest.substring(e + "</table:table>".length)
+        }
+        return aus.append(absaetze(rest)).append("</w:body></w:document>").toString()
+    }
+
+    /** Originaldatei des Plans aus der Freigabe laden (zum Ansehen oder Teilen) */
+    fun originalLaden(link: String, passwort: String, name: String): ByteArray {
+        val (host, token) = zerlege(link) ?: throw java.io.IOException("Ungültiger Ordner-Link")
+        val auth = "Basic " + Base64.getEncoder().encodeToString("$token:$passwort".toByteArray())
+        val pfad = name.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        for (basis in listOf("$host/public.php/dav/files/$token/", "$host/public.php/webdav/")) {
+            val d = Netz.anfrage(basis + pfad, kopf = mapOf("Authorization" to auth), zeit = 30_000)
+            if (d.status == 200) return d.bytes
+            if (d.status == 401) throw java.io.IOException("Passwort für den Ordner nötig")
+        }
+        throw java.io.IOException("Datei nicht gefunden")
+    }
 
     class Zelle(val text: String, val xml: String, val von: Int, val bis: Int) { val mitte get() = (von + bis) / 2.0 }
 

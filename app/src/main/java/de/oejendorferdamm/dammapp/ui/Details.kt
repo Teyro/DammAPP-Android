@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -29,11 +30,31 @@ import java.time.temporal.TemporalAdjusters
 fun VertretungSeite(zurueck: () -> Unit) {
     val e = Kern.einstellungen
     val p = Kern.vertretung
+    val kontext = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var laedt by remember { mutableStateOf("") }
     Seite("Vertretung", zurueck, untertitel = p?.datum?.let { Zeit.tag(it) }?.let { Zeit.datumLang(it) }) {
         // morgens oft schneller als der Plan im Ordner
         if (p == null) { item { FehlerText(Kern.vertretungFehler.ifEmpty { "Noch kein Vertretungsplan geladen." }) }; if (e.flurfunk) item { FlurfunkHeuteKarte() }; return@Seite }
         if (p.datum != null && p.datum != Kern.schulTag.toString()) item {
             Text("⚠️ Für ${Kern.schulTagName} liegt noch kein eigener Plan im Ordner – das ist der nächstliegende.", color = Farben.aufsicht)
+        }
+        // wer fehlt, gleich oben und groß – das will man morgens als Erstes wissen
+        if (p.fehlen.isNotEmpty() || p.ausserListe.isNotEmpty()) item {
+            Karte(Icons.Rounded.PersonOff, Farben.fehlt, if (p.fehlen.isNotEmpty()) "Es fehlen" else "Außer Haus") {
+                if (p.fehlen.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("${p.fehlen.size}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Farben.fehlt)
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (p.fehlen.size == 1) "fehlt" else "fehlen", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                    p.fehlen.forEach { Kollege(it, gross = true) }
+                }
+                if (p.ausserListe.isNotEmpty()) {
+                    if (p.fehlen.isNotEmpty()) Text("Außer Haus (${p.ausserListe.size})", style = MaterialTheme.typography.titleMedium, color = Farben.aufsicht, modifier = Modifier.padding(top = 8.dp))
+                    p.ausserListe.forEach { Kollege(it, gross = true) }
+                }
+            }
         }
         item {
             Karte(Icons.Rounded.Person, Farben.vertretung, "Für dich (${e.kuerzel})") {
@@ -56,14 +77,22 @@ fun VertretungSeite(zurueck: () -> Unit) {
         if (p.alleHinweise.isNotEmpty()) item {
             Karte(Icons.Rounded.Campaign, Color(0xFFF9AB00), "Wichtig (für alle)") { p.alleHinweise.forEach { Text(androidx.compose.ui.text.AnnotatedString("• ") + de.oejendorferdamm.dammapp.kern.Kuerzel.ersetzt(it, Kern.einstellungen.kollegium), style = MaterialTheme.typography.bodyMedium) } }
         }
-        if (p.fehlen.isNotEmpty()) item { Karte(Icons.Rounded.PersonOff, Farben.fehlt, "Es fehlen (${p.fehlen.size})") { p.fehlen.forEach { Kollege(it) } } }
-        if (p.ausserListe.isNotEmpty()) item { Karte(Icons.Rounded.DirectionsWalk, Farben.aufsicht, "Außer Haus") { p.ausserListe.forEach { Kollege(it) } } }
         if (p.aufteilung.isNotEmpty()) item {
             Karte(Icons.Rounded.CallSplit, Farben.aufsicht, "Aufgeteilte Klassen") {
                 p.aufteilung.toSortedMap().forEach { (std, k) -> Zeile("$std.", Farben.aufsicht, k.joinToString(", "), "$std. Stunde") }
             }
         }
-        if (p.datei.isNotEmpty()) item { Text("Datei: ${p.datei.removeSuffix(".docx")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (p.datei.isNotEmpty()) item {
+            Column {
+                Text("Datei: " + p.datei.replace(Regex("(?i)\\.(docx|odt)$"), ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Original zum Ansehen/Teilen und als PDF (aus der Tabelle des Plans – geht für .docx und .odt gleich)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ laedt = "Wird geladen …"; scope.launch { PlanPdf.oeffnen(kontext, p.datei, pdf = false); laedt = "" } }, enabled = laedt.isEmpty()) { Text("Original öffnen") }
+                    OutlinedButton({ laedt = "PDF wird erstellt …"; scope.launch { PlanPdf.oeffnen(kontext, p.datei, pdf = true); laedt = "" } }, enabled = laedt.isEmpty()) { Text("Als PDF") }
+                }
+                if (laedt.isNotEmpty()) Text(laedt, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         if (Kern.statistik.tage.isNotEmpty()) item { StatistikKarte() }
     }
 }
@@ -95,9 +124,9 @@ private fun StatistikKarte() {
 }
 
 @Composable
-private fun Kollege(k: String) {
+private fun Kollege(k: String, gross: Boolean = false) {
     val t = Kern.einstellungen.kollegium
-    Row { Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f)); if (de.oejendorferdamm.dammapp.kern.Kuerzel.name(k, t) != null) Text(k, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
+    Row(verticalAlignment = Alignment.CenterVertically) { Text(de.oejendorferdamm.dammapp.kern.Kuerzel.fett(k, t), Modifier.weight(1f), style = if (gross) MaterialTheme.typography.titleLarge else androidx.compose.ui.text.TextStyle.Default); if (de.oejendorferdamm.dammapp.kern.Kuerzel.name(k, t) != null) Text(k, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) }
 }
 
 /** Stundenplan: Tag (Schultag mit Vertretung), Woche oder Klassen (aus WebUntis) */

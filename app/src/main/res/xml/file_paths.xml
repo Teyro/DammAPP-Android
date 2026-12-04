@@ -3,4 +3,5 @@
     <cache-path name="update" path="update/" />
     <cache-path name="chat" path="chat/" />
     <cache-path name="fussball" path="fussball/" />
+    <cache-path name="plan" path="plan/" />
 </paths>
