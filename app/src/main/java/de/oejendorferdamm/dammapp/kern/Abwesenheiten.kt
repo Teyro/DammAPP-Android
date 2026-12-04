@@ -188,11 +188,13 @@ object Abwesenheiten {
     fun gruppe(a: Abwesenheit, zuordnung: Map<String, String>) = zuordnung[gruppenSchluessel(a)]?.takeIf { it.isNotBlank() } ?: a.klasse.trim().ifEmpty { OHNE_ZUORDNUNG }
 
     /** Nach Gruppen sortiert: Klassen natürlich (2a, 2b, 10a), dann Lehrkräfte und Sonstiges, „Ohne Zuordnung“ zuletzt */
-    fun gruppiert(l: List<Abwesenheit>, zuordnung: Map<String, String>): List<Pair<String, List<Abwesenheit>>> {
-        fun rang(n: String) = when { n == OHNE_ZUORDNUNG -> 3; n.firstOrNull()?.isDigit() == true -> 0; n.lowercase().startsWith("lehr") -> 1; else -> 2 }
+    /** [reihenfolge]: die Gruppenliste – diese Gruppen kommen in genau dieser Reihenfolge zuerst */
+    fun gruppiert(l: List<Abwesenheit>, zuordnung: Map<String, String>, reihenfolge: List<String> = emptyList()): List<Pair<String, List<Abwesenheit>>> {
+        fun liste(n: String) = reihenfolge.indexOfFirst { it.equals(n, ignoreCase = true) }.let { if (it < 0) Int.MAX_VALUE else it }
+        fun rang(n: String) = when { liste(n) != Int.MAX_VALUE -> -1; n == OHNE_ZUORDNUNG -> 3; n.firstOrNull()?.isDigit() == true -> 0; n.lowercase().startsWith("lehr") -> 1; else -> 2 }
         fun natuerlich(n: String) = Regex("""^(\d+)(.*)$""").find(n)?.let { it.groupValues[1].padStart(4, '0') + it.groupValues[2].lowercase() } ?: n.lowercase()
         return l.groupBy { gruppe(it, zuordnung) }.toList()
-            .sortedWith(compareBy<Pair<String, List<Abwesenheit>>> { rang(it.first) }.thenBy { natuerlich(it.first) })
+            .sortedWith(compareBy<Pair<String, List<Abwesenheit>>> { rang(it.first) }.thenBy { liste(it.first) }.thenBy { natuerlich(it.first) })
             .map { (g, e) -> g to e.sortedBy { it.name.lowercase() } }
     }
 

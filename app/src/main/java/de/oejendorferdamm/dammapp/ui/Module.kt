@@ -36,6 +36,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AbwesendSeite(zurueck: () -> Unit) {
     val e = Kern.einstellungen
+    val scope = rememberCoroutineScope()
+    var gruppenBearbeiten by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { Kern.zuordnungAbgleichen() }
+    if (gruppenBearbeiten) GruppenBearbeiten { gruppenBearbeiten = false }
     val liste = Kern.abwesendAmTag
     val ziel = Kern.schulTag
     Seite("Abwesenheiten", zurueck, untertitel = Kern.schulTagName.replaceFirstChar { it.uppercase() } + if (e.klassenListe.isEmpty()) "" else " · " + e.klassenListe.joinToString(", "),
@@ -53,21 +57,23 @@ fun AbwesendSeite(zurueck: () -> Unit) {
                     if (planDa) Text("IServ: ${zaehlt.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text("Lange drücken: einer Klasse oder „Lehrkraft“ zuordnen (nur zum Sortieren, bleibt auf diesem Gerät) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Lange drücken: einer Gruppe zuordnen (gilt über die Nextcloud der Schule für alle) oder ausgrauen – dann steht jemand weiter da, zählt aber nicht mit.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton({ gruppenBearbeiten = true }) { Icon(Icons.Rounded.Groups, null); Spacer(Modifier.width(8.dp)); Text("Gruppen bearbeiten") }
         }
         if (Kern.abwesendFehler.isNotEmpty()) item { FehlerText(Kern.abwesendFehler) }
-        fun zuordnen(a: Abwesenheit, g: String?) = Kern.aendere { x ->
-            val k = Abwesenheiten.gruppenSchluessel(a)
-            x.copy(abwesendGruppen = if (g.isNullOrBlank()) x.abwesendGruppen - k else x.abwesendGruppen + (k to g.trim()))
+        fun zuordnen(a: Abwesenheit, g: String?) {
+            val k = Abwesenheiten.gruppenSchluessel(a); val n = g?.trim()?.takeIf { it.isNotEmpty() }
+            // „Andere …“ legt die Gruppe gleich mit an
+            scope.launch { Kern.zuordnungAendern { z -> if (n == null) z.copy(personen = z.personen - k) else z.copy(personen = z.personen + (k to n), gruppen = if (n in z.gruppen) z.gruppen else z.gruppen + n) } }
         }
         fun mitzaehlen(a: Abwesenheit) = Kern.aendere { x -> x.copy(abwesendAus = x.abwesendAus.filterNot { it.trim().equals(a.name.trim(), ignoreCase = true) }) }
         // nach Klasse bzw. von Hand zugeordneter Gruppe sortiert – niemand verschwindet
-        val gruppen = Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen).map { (g, l) -> Triple("$g (${l.size})", l, false) } +
+        val gruppen = Abwesenheiten.gruppiert(zaehlt, e.abwesendGruppen, e.abwesendGruppenListe).map { (g, l) -> Triple("$g (${l.size})", l, false) } +
             (if (grau.isNotEmpty()) listOf(Triple("Ausgegraut – zählt nicht", grau, true)) else emptyList())
         gruppen.forEach { (titel, l, aus) ->
             item(key = "g$titel") {
                 Karte(Icons.Rounded.PersonOff, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, titel) {
-                    l.forEach { a -> AbwesendZeile(a, ziel, aus, e.klassenListe, e.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)], { zuordnen(a, it) }, { mitzaehlen(a) }) }
+                    l.forEach { a -> AbwesendZeile(a, ziel, aus, e.abwesendGruppenListe + e.klassenListe.filter { it !in e.abwesendGruppenListe }, e.abwesendGruppen[Abwesenheiten.gruppenSchluessel(a)], { zuordnen(a, it) }, { mitzaehlen(a) }) }
                 }
             }
         }
@@ -367,6 +373,8 @@ private fun AbwesendZeile(a: Abwesenheit, ziel: java.time.LocalDate, aus: Boolea
     var menue by remember { mutableStateOf(false) }
     var fragen by remember { mutableStateOf(false) }
     var eigene by remember { mutableStateOf<String?>(null) }
+    /** geöffneter Oberbegriff im Menü („Klasse 2“, „VSK“) – null = oberste Ebene */
+    var unter by remember { mutableStateOf<String?>(null) }
     Box(Modifier.alpha(if (aus) 0.45f else 1f).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = {}, onLongClick = { menue = true }, onLongClickLabel = "Zuordnen oder ausgrauen")) {
         Zeile(art.first, if (aus) MaterialTheme.colorScheme.outline else Farben.fehlt, a.name,
             listOf(a.klasse, art.second, Abwesenheiten.zeitText(a, ziel), if (a.stundenweise) "einzelne Stunden" else "").filter { it.isNotEmpty() }.joinToString(" · "),
@@ -378,10 +386,21 @@ private fun AbwesendZeile(a: Abwesenheit, ziel: java.time.LocalDate, aus: Boolea
             } }) {
             if (aus) Icon(Icons.Rounded.VisibilityOff, null, tint = MaterialTheme.colorScheme.outline)
         }
-        DropdownMenu(menue, { menue = false }) {
+        DropdownMenu(menue, { menue = false; unter = null }) {
+            val baum = de.oejendorferdamm.dammapp.kern.Zuordnung.menue(klassen)
+            val offen = baum.firstOrNull { it.first == unter }
+            if (offen != null) {
+                // zweite Ebene: die einzelnen Klassen, oben zurück
+                DropdownMenuItem({ Text(offen.first, fontWeight = FontWeight.SemiBold) }, { unter = null }, leadingIcon = { Icon(Icons.Rounded.ChevronLeft, "Zurück") })
+                HorizontalDivider()
+                offen.second.forEach { g -> DropdownMenuItem({ Text(g) }, { menue = false; unter = null; zuordnen(g) }, trailingIcon = { if (g == jetzt) Icon(Icons.Rounded.Check, null) }) }
+                return@DropdownMenu
+            }
             Text("Zuordnen", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            (klassen + "Lehrkraft").forEach { g ->
-                DropdownMenuItem({ Text(g) }, { menue = false; zuordnen(g) }, trailingIcon = { if (g == jetzt) Icon(Icons.Rounded.Check, null) })
+            baum.forEach { (titel, gruppen) ->
+                if (gruppen.size == 1 && gruppen[0] == titel) DropdownMenuItem({ Text(titel) }, { menue = false; zuordnen(titel) }, trailingIcon = { if (titel == jetzt) Icon(Icons.Rounded.Check, null) })
+                else DropdownMenuItem({ Text(titel) }, { unter = titel },
+                    trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) { if (jetzt in gruppen) Text(jetzt!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary); Icon(Icons.Rounded.ChevronRight, null) } })
             }
             DropdownMenuItem({ Text("Andere …") }, { menue = false; eigene = jetzt ?: "" })
             if (jetzt != null) DropdownMenuItem({ Text("Zuordnung entfernen") }, { menue = false; zuordnen(null) })
@@ -396,8 +415,55 @@ private fun AbwesendZeile(a: Abwesenheit, ziel: java.time.LocalDate, aus: Boolea
     eigene?.let { t ->
         var text by remember { mutableStateOf(t) }
         AlertDialog({ eigene = null }, title = { Text("Gruppe") },
-            text = { OutlinedTextField(text, { text = it.take(20) }, placeholder = { Text("z. B. 2b oder Lehrkraft") }, singleLine = true) },
+            text = { OutlinedTextField(text, { text = it.take(20) }, placeholder = { Text("z. B. 2b oder Lehrkräfte") }, singleLine = true) },
             confirmButton = { TextButton({ eigene = null; zuordnen(text) }) { Text("Sichern") } },
             dismissButton = { TextButton({ eigene = null }) { Text("Abbrechen") } })
+    }
+}
+
+/** Gruppen der Abwesenheiten bearbeiten: umbenennen, verschieben, löschen, neue anlegen – gilt über die Nextcloud für alle */
+@Composable
+private fun GruppenBearbeiten(fertig: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val z = Kern.zuordnung
+    var umbenennen by remember { mutableStateOf<String?>(null) }
+    var neu by remember { mutableStateOf(false) }
+    fun aendern(f: (de.oejendorferdamm.dammapp.kern.Zuordnung) -> de.oejendorferdamm.dammapp.kern.Zuordnung) = scope.launch { Kern.zuordnungAendern(f) }
+    AlertDialog(fertig, title = { Text("Gruppen") },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                item { Text("Antippen: umbenennen – die zugeordneten Personen ziehen mit. Gilt über die Nextcloud der Schule für alle.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                z.gruppen.forEachIndexed { i, g ->
+                    item(key = g) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { umbenennen = g }.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val n = z.personen.values.count { it == g }
+                            Text(g + if (n > 0) "  ($n)" else "", Modifier.weight(1f))
+                            IconButton({ aendern { x -> x.copy(gruppen = x.gruppen.toMutableList().also { l -> val j = l.indexOf(g); if (j > 0) { l.removeAt(j); l.add(j - 1, g) } }) } }, enabled = i > 0) { Icon(Icons.Rounded.KeyboardArrowUp, "Nach oben") }
+                            IconButton({ aendern { it.ohne(g) } }) { Icon(Icons.Rounded.Delete, "Löschen") }
+                        }
+                    }
+                }
+                item {
+                    Row {
+                        TextButton({ neu = true }) { Text("Neue Gruppe") }
+                        TextButton({ aendern { x -> x.copy(gruppen = x.gruppen + de.oejendorferdamm.dammapp.kern.Zuordnung.VORGABE.filter { it !in x.gruppen }) } }) { Text("Vorgabe ergänzen") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(fertig) { Text("Fertig") } })
+    umbenennen?.let { alt ->
+        var text by remember(alt) { mutableStateOf(alt) }
+        AlertDialog({ umbenennen = null }, title = { Text("Gruppe umbenennen") },
+            text = { OutlinedTextField(text, { text = it.take(30) }, singleLine = true) },
+            confirmButton = { TextButton({ umbenennen = null; val t = text; aendern { it.umbenannt(alt, t) } }) { Text("Sichern") } },
+            dismissButton = { TextButton({ umbenennen = null }) { Text("Abbrechen") } })
+    }
+    if (neu) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog({ neu = false }, title = { Text("Neue Gruppe") },
+            text = { OutlinedTextField(text, { text = it.take(30) }, placeholder = { Text("z. B. Schulbegleitung") }, singleLine = true) },
+            confirmButton = { TextButton({ neu = false; val t = text.trim(); if (t.isNotEmpty()) aendern { x -> if (t in x.gruppen) x else x.copy(gruppen = x.gruppen + t) } }) { Text("Anlegen") } },
+            dismissButton = { TextButton({ neu = false }) { Text("Abbrechen") } })
     }
 }

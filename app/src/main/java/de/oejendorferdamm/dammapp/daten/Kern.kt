@@ -82,7 +82,7 @@ object Kern {
         if (::app.isInitialized) return
         app = c.applicationContext
         ablage = Ablage(app)
-        einstellungen = ablage.einstellungen()
+        einstellungen = ablage.einstellungen().let { e -> e.copy(abwesendGruppen = e.abwesendGruppen.mapValues { if (it.value == "Lehrkraft") "Lehrkräfte" else it.value }) }
         geheim = ablage.geheim()
         wetter = ablage.lies("wetter"); frei = ablage.lies("frei") ?: emptyList(); vertretung = ablage.lies("vertretung")
         personenFarben = ablage.lies("personenFarben") ?: emptyMap()
@@ -160,6 +160,39 @@ object Kern {
             val neu = t.filterKeys { !it.equals(k, true) } + (if (n.isNullOrEmpty()) emptyMap() else mapOf(k to n))
             runCatching { schulCloud.ablegen(de.oejendorferdamm.dammapp.kern.Kuerzel.DATEI, de.oejendorferdamm.dammapp.kern.Kuerzel.daten(neu)) }
                 .fold({ withContext(Dispatchers.Main) { aendere { it.copy(kollegium = neu) } }; null }, { "Kürzel-Tabelle nicht gespeichert: " + it.message })
+        }
+        fehler?.let { meldung = it }
+    }
+
+    // MARK: Gruppen der Abwesenheiten (Nextcloud der Schule – gleich auf allen Geräten, auch iOS)
+
+    val zuordnung get() = de.oejendorferdamm.dammapp.kern.Zuordnung(einstellungen.abwesendGruppenListe, einstellungen.abwesendGruppen)
+    private fun setzeZuordnung(z: de.oejendorferdamm.dammapp.kern.Zuordnung) = aendere { it.copy(abwesendGruppenListe = z.gruppen, abwesendGruppen = z.personen) }
+
+    /** Stand der Nextcloud: Ergebnis mit null = Datei fehlt noch; Fehler = nicht erreichbar */
+    private fun zuordnungEntfernt(): Result<de.oejendorferdamm.dammapp.kern.Zuordnung?> = try {
+        Result.success(de.oejendorferdamm.dammapp.kern.Zuordnung.lesen(schulCloud.laden(de.oejendorferdamm.dammapp.kern.Zuordnung.DATEI)))
+    } catch (e: Exception) { if (e.message.orEmpty().endsWith("fehlt.")) Result.success(null) else Result.failure(e) }
+
+    suspend fun zuordnungAbgleichen() = withContext(Dispatchers.IO) {
+        if (!nextcloudBereit || vorschau) return@withContext
+        val entfernt = zuordnungEntfernt().getOrElse { return@withContext }
+        val neu = de.oejendorferdamm.dammapp.kern.Zuordnung.zusammen(entfernt, zuordnung, ablage.text("zuordnungAbgeglichen") == null)
+        if (neu != entfernt && runCatching { schulCloud.ablegen(de.oejendorferdamm.dammapp.kern.Zuordnung.DATEI, de.oejendorferdamm.dammapp.kern.Zuordnung.daten(neu)) }.isFailure) return@withContext
+        ablage.text("zuordnungAbgeglichen", "1")
+        withContext(Dispatchers.Main) { if (neu != zuordnung) setzeZuordnung(neu) }
+    }
+
+    /** Änderung sofort hier, dann auf den neuesten Stand der Nextcloud anwenden und zurückschreiben (kein Überschreiben fremder Änderungen) */
+    // shortcut: ohne Netz bleibt die Änderung nur hier, der nächste Abgleich holt den Stand der Nextcloud zurück – wie bei den Kürzeln
+    suspend fun zuordnungAendern(f: (de.oejendorferdamm.dammapp.kern.Zuordnung) -> de.oejendorferdamm.dammapp.kern.Zuordnung) {
+        setzeZuordnung(f(zuordnung))
+        if (!nextcloudBereit || vorschau) return
+        val fehler = withContext(Dispatchers.IO) {
+            val entfernt = zuordnungEntfernt().getOrElse { return@withContext "Nextcloud nicht erreichbar – die Änderung gilt erst nur hier." }
+            val t = entfernt?.let(f) ?: zuordnung
+            runCatching { schulCloud.ablegen(de.oejendorferdamm.dammapp.kern.Zuordnung.DATEI, de.oejendorferdamm.dammapp.kern.Zuordnung.daten(t)) }
+                .fold({ withContext(Dispatchers.Main) { setzeZuordnung(t) }; null }, { "Gruppen nicht gespeichert: " + it.message })
         }
         fehler?.let { meldung = it }
     }
@@ -245,6 +278,7 @@ object Kern {
         nextcloudNachruesten()
         launch { runCatching { updateSuchen() } }
         launch { kuerzelAbgleichen() }
+        launch { zuordnungAbgleichen() }
         val e = einstellungen; val g = geheim
         val ziel = schulTag.toString()
         val w = async { runCatching { Wetter.laden(e.lat, e.lon) }.getOrNull() }

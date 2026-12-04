@@ -58,8 +58,10 @@ data class Einstellungen(
     val abwesendKlassen: String = "",
     /** Ausgegraut: stehen in der Liste, zählen aber nicht mit */
     val abwesendAus: List<String> = emptyList(),
-    /** Von Hand zugeordnet: Name (klein) → Gruppe („2b“, „Lehrkraft“ …) – nur zum Sortieren, bleibt auf dem Gerät */
+    /** Von Hand zugeordnet: Name (klein) → Gruppe („2b“, „Lehrkräfte“ …) – über die Nextcloud der Schule auf allen Geräten gleich */
     val abwesendGruppen: Map<String, String> = emptyMap(),
+    /** Gruppen in dieser Reihenfolge (bearbeitbar, mit Vorgabe der Schule) */
+    val abwesendGruppenListe: List<String> = de.oejendorferdamm.dammapp.kern.Zuordnung.VORGABE,
     /** Nextcloud der Schule (WebDAV): Untis-Sicherung – das App-Passwort liegt in [Geheimnisse] */
     val nextcloudServer: String = "",
     val nextcloudBenutzer: String = "",

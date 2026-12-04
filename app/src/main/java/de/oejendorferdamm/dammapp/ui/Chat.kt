@@ -68,6 +68,30 @@ object Chat {
     private var matrix by mutableStateOf<Matrix?>(null)
     /** mxc → warum das Bild nicht kam (für die Diagnose) */
     val bildFehler = mutableStateMapOf<String, String>()
+    /** Von Hand gesetzte Profilbilder (nur auf diesem Gerät): Person → Stand (Zeitstempel, damit der Bildspeicher das neue Bild nimmt) */
+    val eigeneBilder = mutableStateMapOf<String, Long>()
+    private var eigeneGeladen = false
+    private fun eigeneDatei(id: String) = java.io.File(java.io.File(Kern.app.filesDir, "chat-bilder").apply { mkdirs() }, id.replace(Regex("[^A-Za-z0-9]"), "_") + ".jpg")
+    private fun eigeneLaden() {
+        if (eigeneGeladen) return
+        eigeneGeladen = true
+        Kern.ablage.text("chatEigeneBilder")?.lines()?.forEach { z -> z.split("\t").takeIf { it.size == 2 }?.let { (id, t) -> t.toLongOrNull()?.let { eigeneBilder[id] = it } } }
+    }
+    private fun eigeneMerken() = Kern.ablage.text("chatEigeneBilder", eigeneBilder.entries.joinToString("\n") { it.key + "\t" + it.value })
+    /** Pseudo-Adresse für ein von Hand gesetztes Bild – läuft durch dieselben Ansichten wie mxc-Bilder */
+    fun eigenesBild(id: String): String? { eigeneLaden(); return eigeneBilder[id]?.let { "eigen://$it/$id" } }
+    /** Foto (verkleinert auf 512 px) als Profilbild dieser Person merken */
+    suspend fun setzeEigenesBild(c: android.content.Context, id: String, uri: android.net.Uri): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val roh = c.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val b = android.graphics.BitmapFactory.decodeByteArray(roh, 0, roh.size)!!
+            val f = minOf(1f, 512f / maxOf(b.width, b.height))
+            val klein = android.graphics.Bitmap.createScaledBitmap(b, (b.width * f).toInt().coerceAtLeast(1), (b.height * f).toInt().coerceAtLeast(1), true)
+            eigeneDatei(id).outputStream().use { klein.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+        }.fold({ withContext(Dispatchers.Main) { eigeneLaden(); eigeneBilder[id] = System.currentTimeMillis(); eigeneMerken() }; true },
+            { withContext(Dispatchers.Main) { fehler = "Das Foto ließ sich nicht übernehmen: " + it.message }; false })
+    }
+    fun entferneEigenesBild(id: String) { eigeneDatei(id).delete(); eigeneBilder.remove(id); eigeneMerken() }
     val matrixJetzt get() = matrix
     private var weiter = ""
     private var getipptAm = 0L
@@ -148,10 +172,10 @@ object Chat {
         for (id in fehlen) withContext(Dispatchers.IO) { m.profil(id) }?.let { profile[id] = it }
     }
 
-    fun bild(von: String, r: Matrix.Raum) = r.bilder[von].orEmpty().ifEmpty { profile[von]?.bild.orEmpty() }
+    fun bild(von: String, r: Matrix.Raum) = eigenesBild(von) ?: r.bilder[von].orEmpty().ifEmpty { profile[von]?.bild.orEmpty() }
     fun name(von: String, r: Matrix.Raum) = r.namen[von] ?: profile[von]?.name ?: Matrix.lokal(von)
     fun listenName(r: Matrix.Raum) = if (r.titel.isEmpty() && r.gegenueber.isNotEmpty()) name(r.gegenueber, r) else r.name
-    fun listenBild(r: Matrix.Raum): String = r.avatar.ifEmpty { r.gegenueber.ifEmpty { r.einlader }.let { if (it.isEmpty()) "" else bild(it, r) } }
+    fun listenBild(r: Matrix.Raum): String = r.gegenueber.takeIf { it.isNotEmpty() }?.let { eigenesBild(it) } ?: r.avatar.ifEmpty { r.gegenueber.ifEmpty { r.einlader }.let { if (it.isEmpty()) "" else bild(it, r) } }
 
     private val bilder = android.util.LruCache<String, ImageBitmap>(80)
 
@@ -159,6 +183,10 @@ object Chat {
     suspend fun bild(mxc: String, groesse: Int): ImageBitmap? {
         val k = "$mxc|$groesse"
         bilder.get(k)?.let { return it }
+        if (mxc.startsWith("eigen://")) {
+            val datei = eigeneDatei(mxc.removePrefix("eigen://").substringAfter("/"))
+            return withContext(Dispatchers.IO) { runCatching { android.graphics.BitmapFactory.decodeFile(datei.path)?.asImageBitmap() }.getOrNull() }?.also { bilder.put(k, it) }
+        }
         // Vorschaubilder (Profilbilder, Fotos im Verlauf) auch auf der Platte – mxc-Inhalte ändern sich nie
         val datei = java.io.File(ordner, "b-" + mxc.substringAfterLast("/").replace(Regex("[^A-Za-z0-9_-]"), "_") + "-$groesse.bin")
         if (!(groesse > 0 && datei.exists()) && matrix == null) return null
@@ -303,10 +331,11 @@ private fun zeitKurz(ms: Long): String {
 /** Profilbild; ohne Foto Initialen im Kreis (Containerfarbe oder Farbe der Person) */
 @Composable
 internal fun ChatBild(name: String, groesse: Int = 44, mxc: String = "", farbe: Color? = null) {
+    val gross = groesse > 60
     val i = name.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
     Box(Modifier.size(groesse.dp).clip(CircleShape).background(farbe ?: MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-        Text(i.ifEmpty { "?" }, color = if (farbe != null) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, style = if (groesse > 32) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
-        if (mxc.isNotEmpty()) MatrixBild(mxc, 96, Modifier.matchParentSize())
+        Text(i.ifEmpty { "?" }, color = if (farbe != null) Color.White else MaterialTheme.colorScheme.onPrimaryContainer, style = if (gross) MaterialTheme.typography.headlineSmall else if (groesse > 32) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelSmall)
+        if (mxc.isNotEmpty()) MatrixBild(mxc, if (gross) 256 else 96, Modifier.matchParentSize())
     }
 }
 
@@ -366,7 +395,17 @@ fun ChatSeite(zurueck: () -> Unit) {
                 Icon(Icons.Rounded.Forum, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Text("Keine Chats", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(Matrix.suchen(Chat.raeume.filter { !it.einladung }, suche), key = { it.id }) { r ->
+        // wie in Nachrichten (iOS): angepinnte Chats als große Kreise oben, drei je Reihe (beim Suchen alle in der Liste)
+        val angepinnt = if (suche.isBlank()) Chat.raeume.filter { it.angepinnt && !it.einladung } else emptyList()
+        angepinnt.chunked(3).forEachIndexed { i, reihe ->
+            item(key = "pin$i") {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    reihe.forEach { r -> Box(Modifier.weight(1f)) { AngepinnterChat(r, { offen = r.id }) { scope.launch { Chat.anpinnen(r) } } } }
+                    repeat(3 - reihe.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+        items(Matrix.suchen(Chat.raeume.filter { !it.einladung && (suche.isNotBlank() || !it.angepinnt) }, suche), key = { it.id }) { r ->
             val l = r.nachrichten.lastOrNull()
             ListItem(
                 modifier = Modifier.animateItem().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClick = { menue = r.id }) { offen = r.id },
@@ -390,6 +429,27 @@ fun ChatSeite(zurueck: () -> Unit) {
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
+        }
+    }
+}
+
+/** Angepinnter Chat: großes rundes Bild, darunter der Name; Ungelesenes als blauer Punkt; lange drücken = loslösen */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AngepinnterChat(r: Matrix.Raum, oeffnen: () -> Unit, loesen: () -> Unit) {
+    var menue by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClick = { menue = true }, onClick = oeffnen).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            ChatBild(Chat.listenName(r), 84, Chat.listenBild(r))
+            if (r.ungelesen > 0) Box(Modifier.align(Alignment.TopStart).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(3.dp).clip(CircleShape).background(Color(0xFF0A84FF)))
+            if (r.tippen.isNotEmpty()) Text("…", Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp), fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(Chat.listenName(r), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (r.ungelesen > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        DropdownMenu(menue, { menue = false }) {
+            DropdownMenuItem({ Text("Loslösen") }, { menue = false; loesen() }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) })
         }
     }
 }
@@ -635,6 +695,7 @@ internal fun ohneAdmin(name: String): Pair<String, Boolean> {
  * Mitglieder eines Chats: alle vom Chat-Server (nicht nur, wer zuletzt geschrieben hat), alphabetisch, mit Bild und Suche.
  * Antippen öffnet den Direktchat. Die technischen Angaben (Kennung, Bild-Adressen) stehen eingeklappt unten – für die Fehlersuche.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -643,6 +704,14 @@ private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
     var technik by remember { mutableStateOf(false) }
     var oeffnet by remember { mutableStateOf<String?>(null) }
     val geprueft = remember { mutableStateMapOf<String, Pair<Matrix.Person?, String>>() }
+    val kontext = androidx.compose.ui.platform.LocalContext.current
+    var bildFuer by remember { mutableStateOf<String?>(null) }
+    var bildMenue by remember { mutableStateOf<String?>(null) }
+    val fotoWahl = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val id = bildFuer; bildFuer = null
+        if (uri != null && id != null) scope.launch { Chat.setzeEigenesBild(kontext, id, uri) }
+    }
+    fun bildWaehlen(id: String) { bildFuer = id; fotoWahl.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     LaunchedEffect(r.id) {
         val m = Chat.matrixJetzt ?: return@LaunchedEffect
         // alle Mitglieder; klappt das nicht, wenigstens die aus dem Raum bekannten
@@ -651,7 +720,7 @@ private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
                 .map { Matrix.Person(it, Chat.name(it, r), Chat.bild(it, r)) }
     }
     val alle = (mitglieder ?: emptyList()).filter { !Matrix.gleich(it.id, Chat.ich) }
-        .map { p -> p.copy(name = p.name.ifEmpty { Chat.name(p.id, r) }, bild = p.bild.ifEmpty { Chat.bild(p.id, r) }) }
+        .map { p -> p.copy(name = p.name.ifEmpty { Chat.name(p.id, r) }, bild = Chat.eigenesBild(p.id) ?: p.bild.ifEmpty { Chat.bild(p.id, r) }) }
         .sortedBy { ohneAdmin(it.name).first.lowercase() }
     val liste = if (suche.isBlank()) alle else alle.filter { Matrix.passt(it, suche) }
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -661,6 +730,10 @@ private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
                 Text(Chat.listenName(r), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                 Text(when { mitglieder == null -> "Mitglieder laden …"; r.gruppe -> "${alle.size + 1} Mitglieder"; else -> "Direktchat" },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (r.gegenueber.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ bildWaehlen(r.gegenueber) }) { Text("Profilbild wählen …") }
+                    if (Chat.eigenesBild(r.gegenueber) != null) TextButton({ Chat.entferneEigenesBild(r.gegenueber) }) { Text("Eigenes entfernen") }
+                }
             }
         }
         if (alle.size > 8) item {
@@ -671,7 +744,7 @@ private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
         items(liste, key = { it.id }) { p ->
             val (name, admin) = ohneAdmin(p.name)
             ListItem(
-                modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = oeffnet == null) {
+                modifier = Modifier.clip(RoundedCornerShape(16.dp)).combinedClickable(enabled = oeffnet == null, onLongClick = { bildMenue = p.id }, onLongClickLabel = "Eigenes Profilbild wählen") {
                     oeffnet = p.id
                     scope.launch { Chat.chatMit(p)?.let(oeffne); oeffnet = null }
                 },
@@ -682,6 +755,10 @@ private fun ChatInfo(r: Matrix.Raum, oeffne: (String) -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (admin) Text("Admin", Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        DropdownMenu(bildMenue == p.id, { bildMenue = null }) {
+                            DropdownMenuItem({ Text("Eigenes Profilbild wählen …") }, { bildMenue = null; bildWaehlen(p.id) })
+                            if (Chat.eigenesBild(p.id) != null) DropdownMenuItem({ Text("Eigenes Profilbild entfernen") }, { bildMenue = null; Chat.entferneEigenesBild(p.id) })
+                        }
                         if (oeffnet == p.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Rounded.ChatBubbleOutline, "Nachricht an $name", tint = MaterialTheme.colorScheme.primary)
                     }
