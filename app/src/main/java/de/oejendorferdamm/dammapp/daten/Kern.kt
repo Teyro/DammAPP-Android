@@ -82,7 +82,10 @@ object Kern {
         if (::app.isInitialized) return
         app = c.applicationContext
         ablage = Ablage(app)
-        einstellungen = ablage.einstellungen().let { e -> e.copy(abwesendGruppen = e.abwesendGruppen.mapValues { if (it.value == "Lehrkraft") "Lehrkräfte" else it.value }) }
+        einstellungen = ablage.einstellungen().let { e ->
+            val z = de.oejendorferdamm.dammapp.kern.Zuordnung(e.abwesendGruppenListe, e.abwesendGruppen.mapValues { if (it.value == "Lehrkraft") "Lehrkräfte" else it.value }).bereinigt()
+            e.copy(abwesendGruppenListe = z.gruppen, abwesendGruppen = z.personen)
+        }
         geheim = ablage.geheim()
         wetter = ablage.lies("wetter"); frei = ablage.lies("frei") ?: emptyList(); vertretung = ablage.lies("vertretung")
         personenFarben = ablage.lies("personenFarben") ?: emptyMap()

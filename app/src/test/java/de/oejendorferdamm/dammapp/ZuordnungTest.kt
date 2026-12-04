@@ -40,9 +40,19 @@ class ZuordnungTest {
 class ZuordnungMenueTest {
     @Test fun klassenUnterOberbegriffen() {
         val m = Zuordnung.menue(Zuordnung.VORGABE + "Klasse 3 Ausflug" + "10a")
-        assertEquals(listOf("Lehrkräfte", "Erzieher/PdF", "Schulbegleitung", "Klasse 1", "Klasse 2", "Klasse 3", "Klasse 4", "VSK", "Klasse 3 Ausflug", "Klasse 10"), m.map { it.first })
+        assertEquals(listOf("Lehrkräfte", "Erzieher/PTF", "Schulbegleitung", "Klasse 1", "Klasse 2", "Klasse 3", "Klasse 4", "VSK", "Klasse 3 Ausflug", "Klasse 10"), m.map { it.first })
         assertEquals(listOf("2a", "2b", "2c"), m.first { it.first == "Klasse 2" }.second)
         assertEquals(listOf("VSK 1", "VSK 2"), m.first { it.first == "VSK" }.second)
         assertEquals(listOf("Lehrkräfte"), m.first().second)
+    }
+}
+
+class ZuordnungBereinigtTest {
+    @Test fun alteSchreibweise() {
+        val alt = Zuordnung(listOf("Lehrkräfte", "Erzieher/PdF"), mapOf("kim" to "Erzieher/PdF"))
+        val z = Zuordnung.zusammen(alt, Zuordnung(), false)
+        assertEquals(listOf("Lehrkräfte", "Erzieher/PTF"), z.gruppen)
+        assertEquals("Erzieher/PTF", z.personen["kim"])
+        assertEquals(listOf("A"), Zuordnung(listOf("A")).bereinigt().gruppen)
     }
 }
