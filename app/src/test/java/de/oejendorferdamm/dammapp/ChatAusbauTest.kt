@@ -257,4 +257,15 @@ class AbwesenheitGruppenTest {
         val links = de.oejendorferdamm.dammapp.kern.AbwesenheitenDetails.links("<a href=\"/iserv/absence/1234\">x</a> <a href=\"/iserv/absence/1234/edit\">e</a> {\"url\":\"\\/iserv\\/absence\\/show\\/5678\"}", "https://schule.de/iserv/absence")
         org.junit.Assert.assertEquals(listOf("https://schule.de/iserv/absence/1234", "https://schule.de/iserv/absence/show/5678"), links)
     }
+
+    /** „Nachname, Vorname“ aus der Liste = „Vorname Nachname“ der Detailseite; Kennungen aus DataTables */
+    @org.junit.Test fun namenUndKennungen() {
+        val d = de.oejendorferdamm.dammapp.kern.AbwesenheitenDetails
+        org.junit.Assert.assertTrue(d.gleicherName("Muster-Beispiel, Lisa", "Lisa Muster-Beispiel"))
+        org.junit.Assert.assertFalse(d.gleicherName("Lisa Muster", "Lisa Muster-Beispiel"))
+        org.junit.Assert.assertEquals(listOf("812", "812"), d.ids("{\"data\":[{\"DT_RowId\":\"row_812\",\"id\":812}]}"))
+        val html = "<div><strong>Name</strong></div><div>Lisa Muster</div><div><strong>Abwesenheitszeit</strong></div><div>04.12.2026 - 09.12.2026</div>" +
+            "<div><strong>Erstellt am</strong></div><div>05.12.2026 07:51</div>"
+        org.junit.Assert.assertEquals("2026-12-05T07:51", d.aus(html)?.gemeldet)
+    }
 }

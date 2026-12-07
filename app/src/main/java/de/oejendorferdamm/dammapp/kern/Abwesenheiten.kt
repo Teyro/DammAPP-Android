@@ -282,23 +282,47 @@ object AbwesenheitenDetails {
         return AbwesenheitDetail(Html.nameSchoen(name), von, gemeldet)
     }
 
-    /** Fehlende Meldezeiten aus den Detailseiten ergänzen; [bekannt] (URL → Detail) wird ergänzt zurückgegeben. Höchstens [max] neue Seiten je Lauf. */
-    fun ergaenzen(s: IServ, quelle: IServQuelle, liste: List<Abwesenheit>, bekannt: Map<String, AbwesenheitDetail>, max: Int = 40): Pair<List<Abwesenheit>, Map<String, AbwesenheitDetail>> {
-        if (liste.none { it.gemeldet == null }) return liste to bekannt
-        val links = mutableListOf<String>()
-        runCatching { s.lade(quelle) }.getOrNull()?.let { links += links(it.body, it.url) }
-        // die Modulseite (Liste mit Links), wenn die Quelle eine Daten- oder CSV-Adresse ist
-        for (u in listOf(quelle.referer, s.basis + "/iserv/absence")) if (u.isNotEmpty() && links.isEmpty()) runCatching { s.hole(u) }.getOrNull()?.let { links += links(it.body, it.url) }
-        val b = bekannt.toMutableMap(); var neu = 0
-        for (l in links.distinct()) {
-            if (b.containsKey(l) || neu >= max) continue
-            neu++
-            runCatching { s.hole(l) }.getOrNull()?.takeIf { it.status < 400 }?.let { seite -> aus(seite.body)?.let { b[l] = it } }
-        }
-        val ergebnis = liste.map { a ->
+    /** Fehlende Meldezeiten aus den Detailseiten ergänzen; [bekannt] (URL → Detail) wird ergänzt zurückgegeben. Höchstens [max] neue Seiten je Lauf.
+     *  Dritter Wert: Zeile für die Fehlersuche (wie viele Detailseiten gefunden/gelesen). */
+    fun ergaenzen(s: IServ, quelle: IServQuelle, liste: List<Abwesenheit>, bekannt: Map<String, AbwesenheitDetail>, max: Int = 40): Triple<List<Abwesenheit>, Map<String, AbwesenheitDetail>, String> {
+        fun zuordnen(b: Map<String, AbwesenheitDetail>) = liste.map { a ->
             if (a.gemeldet != null) a
-            else b.values.firstOrNull { it.von == a.von && it.name.equals(a.name, true) && it.gemeldet != null }?.let { a.copy(gemeldet = it.gemeldet) } ?: a
+            else b.values.firstOrNull { it.von == a.von && gleicherName(it.name, a.name) && it.gemeldet != null }?.let { a.copy(gemeldet = it.gemeldet) } ?: a
         }
-        return ergebnis to b
+        // schon gelesene Detailseiten zuerst – oft fehlt dann gar nichts mehr
+        val vorher = zuordnen(bekannt)
+        if (vorher.none { it.gemeldet == null }) return Triple(vorher, bekannt, "")
+        var links = mutableListOf<String>(); val ids = mutableListOf<String>(); val daten = mutableListOf<String>()
+        fun sammeln(seite: IServ.Seite) { links += links(seite.body, seite.url); ids += ids(seite.body); daten += IServ.datenKandidaten(seite.body, seite.url) }
+        runCatching { s.lade(quelle) }.getOrNull()?.let { sammeln(it) }
+        // die Modulseite (Liste mit Links), wenn die Quelle eine Daten- oder CSV-Adresse ist
+        for (u in listOf(quelle.referer, s.basis + "/iserv/absence")) if (u.isNotEmpty() && links.isEmpty()) runCatching { s.hole(u) }.getOrNull()?.let { sammeln(it) }
+        // Liste kommt per DataTables nach: Datenadressen der Modulseite nach Links bzw. Kennungen durchsuchen
+        for (u in daten.distinct().take(6)) {
+            if (links.isNotEmpty() || u == quelle.url || Regex("export|csv", RegexOption.IGNORE_CASE).containsMatchIn(u)) continue
+            runCatching { s.hole(u, mapOf("Accept" to "application/json, text/html;q=0.8", "X-Requested-With" to "XMLHttpRequest")) }.getOrNull()?.let { sammeln(it) }
+        }
+        // nur Kennungen: die übliche Detailadresse ausprobieren
+        val geraten = links.isEmpty()
+        if (geraten) links = ids.distinct().flatMap { listOf(s.basis + "/iserv/absence/$it", s.basis + "/iserv/absence/show/$it") }.toMutableList()
+        val b = bekannt.toMutableMap(); var neu = 0; var gelesen = 0
+        val verworfen = mutableSetOf<Boolean>()   // Muster „…/show/“ vs. ohne: was nicht klappt, nicht weiter probieren
+        for (l in links.distinct()) {
+            val art = l.contains("/show/")
+            if (b.containsKey(l) || neu >= max || art in verworfen) continue
+            neu++
+            val d = runCatching { s.hole(l) }.getOrNull()?.takeIf { it.status < 400 }?.let { aus(it.body) }
+            if (d != null) { b[l] = d; gelesen++ } else if (geraten && gelesen == 0 && neu >= 2) verworfen += art
+        }
+        return Triple(zuordnen(b), b, "Detailseiten: ${links.size} gefunden, $gelesen neu gelesen, ${b.size} gemerkt")
+    }
+
+    /** Kennungen von Einträgen in einer Datenantwort (DataTables: DT_RowId, id, uuid) */
+    fun ids(body: String): List<String> = Html.alle(""""(?:DT_RowId|id|uuid)"\s*:\s*"?(?:row_)?([0-9a-f]{8}-[0-9a-f-]{27}|\d{1,9})"?""", body)
+
+    /** „Warnholtz-Kettel, Lisa“ = „Lisa Warnholtz-Kettel“ */
+    fun gleicherName(a: String, b: String): Boolean {
+        fun w(s: String) = s.lowercase().split(Regex("[^\\p{L}-]+")).filter { it.isNotEmpty() }.toSet()
+        return w(a).isNotEmpty() && w(a) == w(b)
     }
 }

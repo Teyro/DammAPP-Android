@@ -54,6 +54,8 @@ object Kern {
     var termine by mutableStateOf<List<Termin>>(emptyList())
     var abwesend by mutableStateOf<AbwesenheitenStand?>(null)
     var abwesendFehler by mutableStateOf("")
+    /** Fehlersuche Meldezeit: wie viele Detailseiten gefunden/gelesen wurden */
+    var abwesendMeldeInfo by mutableStateOf("")
     var stoerungen by mutableStateOf<StoerungenStand?>(null)
     var stoerungenFehler by mutableStateOf("")
     var aufgaben by mutableStateOf<AufgabenStand?>(null)
@@ -415,9 +417,10 @@ object Kern {
                 if (e.abwesenheiten && alt("abwesend", 10, erzwingen)) runCatching {
                     val (st, q) = Abwesenheiten.laden(s, e.abwesendQuelle)
                     // Meldezeit („Erstellt am“) steht nur auf den Detailseiten – einmal gelesen, wird sie gemerkt
-                    val (mit, neu) = AbwesenheitenDetails.ergaenzen(s, q, st.eintraege, ablage.lies<Map<String, AbwesenheitDetail>>("abwesendDetails") ?: emptyMap())
+                    val (mit, neu, info) = AbwesenheitenDetails.ergaenzen(s, q, st.eintraege, ablage.lies<Map<String, AbwesenheitDetail>>("abwesendDetails") ?: emptyMap())
                     val grenze = Zeit.heute().minusDays(40).toString()
                     ablage.schreib("abwesendDetails", neu.filterValues { it.von >= grenze })
+                    if (info.isNotEmpty()) abwesendMeldeInfo = info
                     st.copy(eintraege = mit) to q
                 }
                     .onSuccess { (st, q) -> abwesend = st; abwesendFehler = ""; ablage.schreib("abwesend", st); ablage.zeit("abwesend", System.currentTimeMillis()); ablage.text("iservAbgelehnt", null)

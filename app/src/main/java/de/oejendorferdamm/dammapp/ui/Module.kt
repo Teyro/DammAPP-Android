@@ -80,7 +80,8 @@ fun AbwesendSeite(zurueck: () -> Unit) {
         Kern.abwesend?.let { item { Text("Stand " + Zeit.uhrzeit(it.stand), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         // Meldezeit: liefert IServ sie nicht mit, steht hier, welche Spalten es gibt (für die Fehlersuche)
         if (liste.isNotEmpty() && liste.all { it.gemeldet == null }) item {
-            Text("IServ liefert in diesem Export keine Uhrzeit der Meldung – deshalb fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr." +
+            Text("Die Uhrzeit der Meldung („Erstellt am“) steht nur auf den Detailseiten in IServ – die konnten noch nicht gelesen werden. Bis dahin fehlt „gemeldet um …“ und die Markierung ab 6:30 Uhr." +
+                (Kern.abwesendMeldeInfo.takeIf { it.isNotEmpty() }?.let { "\n$it" } ?: "") +
                 (Kern.abwesend?.spalten?.takeIf { it.isNotEmpty() }?.let { "\nSpalten: " + it.joinToString(" · ") } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
