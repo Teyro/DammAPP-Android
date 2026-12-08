@@ -74,7 +74,7 @@ fun EinstellungenSeite(zurueck: () -> Unit) {
         when (s) {
             Unterseite.AUSSEHEN -> aussehen()
             Unterseite.NACHT -> wetter()
-            Unterseite.SCHULE -> { schule(); essen() }
+            Unterseite.SCHULE -> { schule(); essen(); dashboard() }
             Unterseite.KUERZEL -> kuerzelTabelle()
             Unterseite.ISERV -> iserv()
             Unterseite.MITTEILUNGEN -> mitteilungen()
@@ -90,7 +90,7 @@ private fun zusammenfassung(u: Unterseite): String {
     return when (u) {
         Unterseite.AUSSEHEN -> "Material You ${an(e.dynamischeFarben)} · ${Startseite.ordnung(e.kachelReihenfolge, e.kachelAus, true).size} Kacheln"
         Unterseite.NACHT -> e.ortName.ifEmpty { "kein Ort" }
-        Unterseite.SCHULE -> listOf(e.kuerzel.ifEmpty { "kein Kürzel" }, "WebUntis ${an(e.untisAn)}", "Mensa ${an(e.mensa)}", "Obst ${an(e.obst)}").joinToString(" · ")
+        Unterseite.SCHULE -> listOf(e.kuerzel.ifEmpty { "kein Kürzel" }, "WebUntis ${an(e.untisAn)}", "Mensa ${an(e.mensa)}", "Obst ${an(e.obst)}").plus(if (e.dashboard) listOf("Dashboard an") else emptyList()).joinToString(" · ")
         Unterseite.KUERZEL -> if (e.kollegium.isEmpty()) "leer" else "${e.kollegium.size} Namen"
         Unterseite.ISERV -> "Abwesenheiten ${an(e.abwesenheiten)} · Störungen ${an(e.stoerungen)} · Edupool ${an(e.aufgaben)}"
         Unterseite.MITTEILUNGEN -> "Störungen und Aufgaben ${an(e.mitteilungen)}"
@@ -219,6 +219,33 @@ private fun androidx.compose.foundation.lazy.LazyListScope.schule() {
             FehlerText(Kern.untisFehler)
         }
     }
+}
+
+/** Optional: DammDashboard (Statistik der Boards) – erst nach Eingabe des Schulcodes */
+private fun androidx.compose.foundation.lazy.LazyListScope.dashboard() {
+    val x = Kern.einstellungen
+    gruppe("DammDashboard", "Statistik und App-Sperren der Boards. Angemeldet wird im Dashboard selbst – mit Benutzer und Passwort oder Passkey.") {
+        if (x.dashboard) {
+            val c = LocalContext.current
+            Schalter("Dashboard in der App", true, "Symbol unten auf der Startseite") { an -> e { it.copy(dashboard = an) } }
+            FilledTonalButton({ Dashboard.oeffnen(c) }) { Text("Dashboard öffnen") }
+        } else {
+            var code by remember { mutableStateOf("") }
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), label = { Text("Schulcode") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+            FilledTonalButton({
+                if (Dashboard.codeStimmt(code)) e { it.copy(dashboard = true) } else Kern.meldung = "Falscher Schulcode"
+            }, enabled = code.isNotEmpty()) { Text("Freischalten") }
+        }
+    }
+}
+
+object Dashboard {
+    const val ADRESSE = "https://dashboard.sonnenfleckenentferner.de"
+    // shortcut: Code steht im öffentlichen Quelltext – nur ein Sichtschutz, die Anmeldung im Dashboard schützt die Daten
+    fun codeStimmt(code: String) = code.trim() == "5568"
+    /** Custom Tab statt WebView: dort funktionieren Passkeys */
+    fun oeffnen(c: android.content.Context) { runCatching { CustomTabsIntent.Builder().build().launchUrl(c, Uri.parse(ADRESSE)) } }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.essen() {

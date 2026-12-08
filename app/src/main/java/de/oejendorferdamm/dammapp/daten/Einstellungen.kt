@@ -90,6 +90,8 @@ data class Einstellungen(
     val flurfunkRaum: String = "Flurfunk",
     /** Wer den Vertretungsplan macht – deren Nachrichten im Flurfunk zählen mehr (Vornamen oder Namen, mit Komma getrennt) */
     val flurfunkPlaner: String = "Yvonne, Louise, Sonja",
+    /** DammDashboard (Board-Statistik) – nur mit Schulcode freischaltbar */
+    val dashboard: Boolean = false,
     // Startseite
     val kachelReihenfolge: List<String> = emptyList(),
     val kachelAus: List<String> = emptyList(),
