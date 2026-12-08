@@ -93,6 +93,7 @@ object Abwesenheiten {
         val sVon = vonSpalte(kopf, "von|beginn|start|zeitraum|abwesenheitszeit|datum") ?: return null
         val sKlasse = sp("klasse|lerngruppe"); val sBis = sp("bis|ende"); val sArt = sp("art|grund|typ|status|kategorie|entschuldig"); val sStd = sp("stunde")
         val sGem = meldeIndex(zeilen[0], zeilen, sVon)
+        val sAkt = if (sGem == null) sp("aktualisiert|geändert|geaendert") else null
         fun f(z: List<String>, i: Int?) = i?.let { z.getOrNull(it) } ?: ""
         return zeilen.drop(1).mapNotNull { z ->
             val daten = Html.alle("""(\d{1,2}\.\d{1,2}\.(?:\d{2,4})?|\d{4}-\d{2}-\d{2})""", f(z, sVon))
@@ -100,8 +101,19 @@ object Abwesenheiten {
             val von = daten.firstOrNull()?.let(::datum) ?: return@mapNotNull null
             if (name.isEmpty()) return@mapNotNull null
             val bis = (if (sBis != null) datum(f(z, sBis)) else null) ?: daten.getOrNull(1)?.let(::datum) ?: von
-            Abwesenheit(name, f(z, sKlasse), von, bis, art(f(z, sArt)), if (sStd != null) f(z, sStd) else uhrzeit(f(z, sVon)), sGem?.let { zeitpunkt(f(z, it)) })
+            Abwesenheit(name, f(z, sKlasse), von, bis, art(f(z, sArt)), if (sStd != null) f(z, sStd) else uhrzeit(f(z, sVon)),
+                if (sGem != null) zeitpunkt(f(z, sGem)) else sAkt?.let { ausAktualisiert(f(z, it), art(f(z, sArt)), von) })
         }
+    }
+
+    /**
+     * IServ Hamburg exportiert nur „Aktualisiert am“ – das ist die Meldezeit, solange niemand den Eintrag nachbearbeitet hat
+     * (das Büro setzt später „entschuldigt“ und überschreibt die Zeit). Verlässlich: noch unentschuldigt, oder vor 8 Uhr
+     * am ersten Fehltag bzw. früher. Sonst nichts – die Detailseite kann es noch liefern.
+     */
+    fun ausAktualisiert(wert: String, art: String, von: String): String? {
+        val z = zeitpunkt(wert) ?: return null
+        return if (art == "unentschuldigt" || z <= von + "T08:00") z else null
     }
 
     /** Spaltenköpfe einer Quelle (JSON: aus der Modulseite, CSV: erste Zeile, HTML: erste Tabellenzeile) */

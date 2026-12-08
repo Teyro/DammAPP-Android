@@ -268,4 +268,18 @@ class AbwesenheitGruppenTest {
             "<div><strong>Erstellt am</strong></div><div>05.12.2026 07:51</div>"
         org.junit.Assert.assertEquals("2026-12-05T07:51", d.aus(html)?.gemeldet)
     }
+
+    @org.junit.Test
+    fun aktualisiertAm() {
+        val csv = "\uFEFFAbwesenheitszeit;Dauer;Name;Klasse/Information;Status;\"Aktualisiert am\"\n" +
+            "\"04.12.2026 - 09.12.2026\";\"6 Tage\";\"Kim Muster\";;unentschuldigt;\"05.12.2026 07:51\"\n" +
+            "30.11.2026;\"1 Tag\";\"Cem Probe\";;entschuldigt;\"30.11.2026 04:27\"\n" +
+            "02.12.2026;\"1 Tag\";\"Ali Test\";;entschuldigt;\"02.12.2026 09:19\"\n"
+        val l = de.oejendorferdamm.dammapp.kern.Abwesenheiten.ausCSV(csv)!!
+        org.junit.Assert.assertEquals(3, l.size)
+        org.junit.Assert.assertEquals("2026-12-09", l[0].bis)
+        org.junit.Assert.assertEquals("2026-12-05T07:51", l[0].gemeldet)
+        org.junit.Assert.assertEquals("2026-11-30T04:27", l[1].gemeldet)
+        org.junit.Assert.assertNull(l[2].gemeldet)
+    }
 }
