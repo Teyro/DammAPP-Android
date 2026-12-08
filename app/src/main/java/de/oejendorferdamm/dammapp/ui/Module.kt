@@ -382,7 +382,7 @@ private fun AbwesendZeile(a: Abwesenheit, ziel: java.time.LocalDate, aus: Boolea
             // Regel der Schule: Krankmeldung bis 6:30 Uhr – später rot
             extra = Abwesenheiten.gemeldetText(a)?.let { g -> {
                 val spaet = Abwesenheiten.zuSpaet(a)
-                Text(if (spaet) "⚠ $g – nach 6:30" else "🕒 $g", style = MaterialTheme.typography.bodySmall,
+                Text(if (spaet) "⚠ $g" else "🕒 $g", style = MaterialTheme.typography.bodySmall,
                     color = if (spaet) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (spaet) FontWeight.SemiBold else null)
             } }) {
             if (aus) Icon(Icons.Rounded.VisibilityOff, null, tint = MaterialTheme.colorScheme.outline)
