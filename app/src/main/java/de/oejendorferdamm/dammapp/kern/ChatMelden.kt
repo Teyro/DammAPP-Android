@@ -26,6 +26,12 @@ object ChatMelden {
         }
 
     /** „Louise Khalaf“ → „Louise“; „Eltern von Mia Muster“ bleibt ganz */
+    /** Flurfunk (Krankmeldungen, Vertretung) wird immer sofort gemeldet – auch abends, früh morgens und am Wochenende */
+    fun istFlurfunk(raum: String, flurfunkRaum: String): Boolean {
+        val f = flurfunkRaum.trim().lowercase()
+        return f.isNotEmpty() && raum.lowercase().contains(f)
+    }
+
     fun vorname(name: String) = if (name.startsWith("Eltern", ignoreCase = true)) name else name.substringBefore(" ")
 
     /** „Kollegium (3), Medien (1)“ – meiste zuerst */

@@ -243,7 +243,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dashboard() {
 object Dashboard {
     const val ADRESSE = "https://dashboard.sonnenfleckenentferner.de"
     // shortcut: Code steht im öffentlichen Quelltext – nur ein Sichtschutz, die Anmeldung im Dashboard schützt die Daten
-    fun codeStimmt(code: String) = code.trim() == "5568"
+    /** 5586 = Schulnummer; 5568 so ursprünglich diktiert – beide gelten */
+    fun codeStimmt(code: String) = code.filter(Char::isDigit) in setOf("5568", "5586")
     /** Custom Tab statt WebView: dort funktionieren Passkeys */
     fun oeffnen(c: android.content.Context) { runCatching { CustomTabsIntent.Builder().build().launchUrl(c, Uri.parse(ADRESSE)) } }
 }

@@ -250,7 +250,14 @@ private fun StoerungDetail(m: Stoerung) {
                 FehlerText(fehler)
                 v?.formular?.let { f -> AntwortFeld(antwort, { antwort = it }, sendet) {
                     scope.launch { sendet = true
-                        runCatching { withContext(Dispatchers.IO) { Stoerungen.antworten(Kern.iservSitzung(), f, antwort) } }.onSuccess { antwort = ""; laden() }.onFailure { fehler = it.message ?: "Nicht gesendet" }
+                        val text = antwort
+                        runCatching { withContext(Dispatchers.IO) { Stoerungen.antworten(Kern.iservSitzung(), f, text) } }.onSuccess {
+                            laden()
+                            // IServ antwortet auch dann mit „OK“, wenn es die Antwort verwirft – darum nachsehen, ob sie im Verlauf steht
+                            if (verlauf?.let { StoerungVerlauf.enthaelt(it, text) } == false)
+                                fehler = "IServ hat die Antwort nicht übernommen – bitte über „In IServ öffnen“ antworten. (Formular: ${runCatching { java.net.URL(f.aktion).path }.getOrDefault(f.aktion)}, Feld: ${f.textFeld})"
+                            else antwort = ""
+                        }.onFailure { fehler = it.message ?: "Nicht gesendet" }
                         sendet = false }
                 } }
             } }

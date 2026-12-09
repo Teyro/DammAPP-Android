@@ -34,6 +34,15 @@ data class StoerungVerlauf(val eintraege: List<Eintrag>, val formular: Formular?
     }
     data class Eintrag(val autor: String, val zeit: String, val text: String)
     data class Formular(val aktion: String, val felder: List<Pair<String, String>>, val textFeld: String)
+
+    companion object {
+        /** Steht [text] (ohne Leerzeichen-Unterschiede, die ersten 60 Zeichen) im Verlauf? */
+        fun enthaelt(v: StoerungVerlauf, text: String): Boolean {
+            fun n(s: String) = s.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }.joinToString(" ")
+            val t = n(text).take(60)
+            return t.isEmpty() || v.eintraege.any { n(it.text).contains(t) }
+        }
+    }
 }
 
 object Stoerungen {
@@ -165,6 +174,9 @@ object Stoerungen {
         val felder = f.felder.filter { it.first != f.textFeld } + (f.textFeld to text)
         val a = s.anfrage(f.aktion, "POST", mapOf("Referer" to f.aktion), felder)
         if (a.status !in 200..399 || IServ.istLoginSeite(a)) throw IServFehler.Allgemein("Antwort nicht gesendet (HTTP ${a.status}).")
+        // Formular mit Fehler zurück (z. B. abgelaufenes Token): Meldung von IServ zeigen
+        Html.erster("""class=["'][^"']*\b(?:invalid-feedback|form-error-message|alert-danger)\b[^"']*["'][^>]*>([\s\S]{1,400}?)</""", a.body)?.let(Html::text)?.takeIf { it.isNotBlank() }
+            ?.let { throw IServFehler.Allgemein("IServ: $it") }
     }
 
     fun verlaufAus(html: String, von: String): StoerungVerlauf {

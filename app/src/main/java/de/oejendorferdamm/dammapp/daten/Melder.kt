@@ -73,7 +73,7 @@ object Melder {
     }
 
     /** Neue Chat-Nachrichten: während der Arbeit sofort je Nachricht, sonst gesammelt und einmal abends zusammengefasst */
-    fun chat(c: Context, a: Ablage, matrix: String, frei: List<FreierTag>, uhrzeit: String) {
+    fun chat(c: Context, a: Ablage, matrix: String, frei: List<FreierTag>, uhrzeit: String, flurfunkRaum: String = "Flurfunk") {
         val t = matrix.split("\t", limit = 2).takeIf { it.size == 2 } ?: return
         val m = Matrix(t[1], t[0])
         val seit = a.text("chatWeiter")
@@ -86,16 +86,18 @@ object Melder {
         a.text("chatNamen", namen.entries.joinToString("\n") { "${it.key}\t${it.value}" })
         val jetzt = Zeit.jetzt()
         val gesammelt = a.text("chatGesammelt")?.lines()?.mapNotNull { z -> z.split("\t").takeIf { it.size == 2 }?.let { it[0] to (it[1].toIntOrNull() ?: 0) } }?.toMap()?.toMutableMap() ?: mutableMapOf()
-        if (seit != null && neu.isNotEmpty()) {
-            // im Gruppenchat: Vorname fett, dann die Nachricht
-            if (ChatMelden.sofort(jetzt, frei)) neu.forEach { n ->
-                val text = if (n.raum == n.absender) n.text else android.text.SpannableStringBuilder().apply {
-                    val v = ChatMelden.vorname(n.absender)
-                    append(v, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); append(": "); append(n.text)
-                }
-                melde(c, "chat-${n.id}", n.raum, text, "chat", kanal = KANAL_CHAT)
+        // im Gruppenchat: Vorname fett, dann die Nachricht
+        fun melden(n: ChatMelden.Neu) {
+            val text = if (n.raum == n.absender) n.text else android.text.SpannableStringBuilder().apply {
+                val v = ChatMelden.vorname(n.absender)
+                append(v, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); append(": "); append(n.text)
             }
-            else neu.forEach { gesammelt[it.raum] = (gesammelt[it.raum] ?: 0) + 1 }
+            melde(c, "chat-${n.id}", n.raum, text, "chat", kanal = KANAL_CHAT)
+        }
+        if (seit != null && neu.isNotEmpty()) {
+            // Flurfunk immer sofort (Krankmeldungen kommen früh morgens und abends), sonst nach Arbeitszeit sofort oder gesammelt
+            val sofort = ChatMelden.sofort(jetzt, frei)
+            neu.forEach { n -> if (sofort || ChatMelden.istFlurfunk(n.raum, flurfunkRaum)) melden(n) else gesammelt[n.raum] = (gesammelt[n.raum] ?: 0) + 1 }
         }
         if (gesammelt.isNotEmpty() && ChatMelden.faellig(jetzt, uhrzeit, a.text("chatZusammengefasst"))) {
             val (titel, text) = ChatMelden.zusammenfassung(gesammelt)
