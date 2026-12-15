@@ -160,7 +160,7 @@ class KernTest {
         assertEquals(listOf(Nextcloud.Datei("Fußballplatz_TH_Pausenbelegung.pdf", "def", 175404, false)), l)
         assertEquals("Turnhalle", Nextcloud.planName(l[0].name))
         assertEquals("Haus 1", Nextcloud.planName("Fußballplatz_Haus1_Pausenbelegung.pdf"))
-        assertEquals("https://nextcloud.teyro.synology.me/remote.php/dav/files/clevertouch/DammAPP/Pl%C3%A4ne", Nextcloud("https://nextcloud.teyro.synology.me/", "clevertouch", "x").url("DammAPP/Pläne"))
+        assertEquals("https://cloudfiles.s5586.schuldock.de/remote.php/dav/files/clevertouch/DammAPP/Pl%C3%A4ne", Nextcloud("https://cloudfiles.s5586.schuldock.de/", "clevertouch", "x").url("DammAPP/Pläne"))
         val a = Abwesenheiten.ausCSV("Name;Klasse;Von;Bis;Art;Erstellt\nMuster, Kim;;23.11.2026;23.11.2026;krank;22.11.2026 18:40:00\n")!!
         assertEquals("2026-11-22T18:40", a[0].gemeldet)
         assertEquals("gemeldet So, 22.11. um 18:40 Uhr", Abwesenheiten.gemeldetText(a[0], LocalDate.of(2026, 11, 23)))

@@ -10,7 +10,7 @@ class NextcloudEchtTest {
     @Test fun liste() {
         val pw = System.getenv("NC_PASSWORT") ?: ""
         assumeTrue(pw.isNotEmpty())
-        val l = Nextcloud("https://nextcloud.teyro.synology.me", "clevertouch", pw).liste(Nextcloud.PLAN_ORDNER)
+        val l = Nextcloud(System.getenv("NC_SERVER") ?: "https://cloudfiles.s5586.schuldock.de", System.getenv("NC_BENUTZER") ?: "clevertouch", pw).liste(Nextcloud.PLAN_ORDNER)
         println(l)
         assertTrue(l.any { it.name.endsWith(".pdf") })
     }
