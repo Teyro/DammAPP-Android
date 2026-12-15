@@ -11,11 +11,7 @@ class Nextcloud(private val server: String, private val benutzer: String, privat
     private val auth get() = "Basic " + java.util.Base64.getEncoder().encodeToString("$benutzer:$passwort".toByteArray())
 
     /** WebDAV-Adresse (Ordnernamen mit Umlauten kodiert) */
-    fun url(pfad: String): String {
-        var s = server.trim().trimEnd('/'); if (!s.startsWith("http")) s = "https://$s"
-        return "$s/remote.php/dav/files/" + (listOf(benutzer) + pfad.split('/').filter { it.isNotEmpty() })
-            .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-    }
+    fun url(pfad: String): String = basis(server, benutzer) + pfad.split('/').filter { it.isNotEmpty() }.joinToString("") { "/" + kodiert(it) }
 
     private fun pruefen(status: Int, was: String) {
         if (status == 401) throw java.io.IOException("Nextcloud: App-Passwort falsch.")
@@ -62,6 +58,21 @@ class Nextcloud(private val server: String, private val benutzer: String, privat
 
     companion object {
         const val PLAN_ORDNER = "DammAPP"
+
+        private fun kodiert(teil: String) = java.net.URLEncoder.encode(teil, "UTF-8").replace("+", "%20")
+
+        /**
+         * Ordner, unter dem „DammAPP“ und „Untis“ liegen. Als Server geht auch die volle WebDAV-Adresse samt Datenordner
+         * („https://…/remote.php/dav/files/<ID>/NAS/cleverTouch/App Daten“) – nötig, wenn die ID anders ist als der Anmeldename.
+         */
+        fun basis(server: String, benutzer: String): String {
+            var s = server.trim().trimEnd('/'); if (!s.startsWith("http")) s = "https://$s"
+            val marke = "/remote.php/dav/files/"
+            if (marke !in s) return s + marke + kodiert(benutzer)
+            // schon Kodiertes (%20) nicht doppelt kodieren
+            return s.substringBefore(marke) + marke + s.substringAfter(marke).split('/').filter { it.isNotEmpty() }
+                .joinToString("/") { t -> kodiert(runCatching { java.net.URLDecoder.decode(t.replace("+", "%2B"), "UTF-8") }.getOrDefault(t)) }
+        }
         private val geteilt = okhttp3.OkHttpClient.Builder().dns(Netz.dns).callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
 
         /** PROPFIND-Antwort → Dateien (der erste Eintrag ist der Ordner selbst) */

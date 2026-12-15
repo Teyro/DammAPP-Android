@@ -19,8 +19,7 @@ object UntisSicherung {
 
     /** Aus der Nextcloud der Schule (WebDAV, Ordner „Untis“) – mit dem App-Zugang aus den Schul-Vorgaben */
     fun ladenNextcloud(server: String, benutzer: String, passwort: String): String {
-        var s = server.trim().trimEnd('/'); if (!s.startsWith("http")) s = "https://$s"
-        val v = URL("$s/remote.php/dav/files/" + java.net.URLEncoder.encode(benutzer, "UTF-8").replace("+", "%20") + "/Untis/untis-plan.json").openConnection() as HttpURLConnection
+        val v = URL(Nextcloud.basis(server, benutzer) + "/Untis/untis-plan.json").openConnection() as HttpURLConnection
         v.connectTimeout = 15_000; v.readTimeout = 30_000
         v.setRequestProperty("Authorization", "Basic " + android.util.Base64.encodeToString("$benutzer:$passwort".toByteArray(), android.util.Base64.NO_WRAP))
         try {

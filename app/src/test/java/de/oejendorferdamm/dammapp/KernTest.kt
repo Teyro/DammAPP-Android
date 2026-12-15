@@ -142,6 +142,16 @@ class KernTest {
         assertTrue(Stoerungen.istIch("Linda Beutel", "christian.stake", "Linda Beutel"))
     }
 
+    /** Volle WebDAV-Adresse als Server: gemeinsamer Datenordner, mit und ohne %20 */
+    @Test fun nextcloudDatenordner() {
+        val soll = "https://nc.example/remote.php/dav/files/12-ab/NAS/cleverTouch/App%20Daten"
+        for (s in listOf("https://nc.example/remote.php/dav/files/12-ab/NAS/cleverTouch/App Daten/", soll, "nc.example/remote.php/dav/files/12-ab/NAS/cleverTouch/App Daten")) {
+            assertEquals(soll, Nextcloud.basis(s, "a@b.de"))
+            assertEquals("$soll/DammAPP/zuordnung.json", Nextcloud(s, "a@b.de", "x").url("DammAPP/zuordnung.json"))
+        }
+        assertEquals("https://nc.example/remote.php/dav/files/a%40b.de", Nextcloud.basis("nc.example", "a@b.de"))
+    }
+
     /** Nextcloud-Ordner „DammAPP“ (PROPFIND) und Meldezeitpunkt aus dem IServ-Export */
     @Test fun nextcloudUndMeldezeit() {
         val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/remote.php/dav/files/clevertouch/DammAPP/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
