@@ -269,13 +269,18 @@ object Kern {
         }
     }
 
-    /** Schon eingerichtete Geräte: Nextcloud-Zugang aus den Schul-Vorgaben nachholen (Schul-Code = Schul-Ordner-Passwort) */
+    /**
+     * Schon eingerichtete Geräte: Nextcloud-Zugang aus den Schul-Vorgaben nachholen (Schul-Code = Schul-Ordner-Passwort) –
+     * auch, wenn noch die alte Cloud (Synology) eingetragen ist: seit 16.12.2026 liegen die Daten in der Schul-Cloud.
+     */
     private fun nextcloudNachruesten() {
-        if (geheim.nextcloud.isNotEmpty() || geheim.schulOrdner.isEmpty() || !alt("vorgaben", 720, false)) return
-        ablage.zeit("vorgaben", System.currentTimeMillis())
+        val alteCloud = ".synology.me" in einstellungen.nextcloudServer
+        if ((geheim.nextcloud.isNotEmpty() && !alteCloud) || geheim.schulOrdner.isEmpty() || !alt("vorgaben2", 720, false)) return
+        ablage.zeit("vorgaben2", System.currentTimeMillis())
         val v = runCatching { SchulVorgaben.laden(geheim.schulOrdner) }.getOrNull() ?: return
         if (v.nextcloudPasswort.isEmpty()) return
-        aendere { it.copy(nextcloudServer = it.nextcloudServer.ifEmpty { v.nextcloudServer }, nextcloudBenutzer = it.nextcloudBenutzer.ifEmpty { v.nextcloudBenutzer }) }
+        aendere { it.copy(nextcloudServer = if (alteCloud) v.nextcloudServer else it.nextcloudServer.ifEmpty { v.nextcloudServer },
+            nextcloudBenutzer = if (alteCloud) v.nextcloudBenutzer else it.nextcloudBenutzer.ifEmpty { v.nextcloudBenutzer }) }
         aendereGeheim { it.copy(nextcloud = v.nextcloudPasswort) }
     }
 
