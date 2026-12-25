@@ -123,7 +123,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.gruppe(titel: String,
 /** Textfeld, das erst beim Verlassen bzw. Tippen speichert */
 @Composable private fun Feld(titel: String, wert: String, geheim: Boolean = false, mehrzeilig: Boolean = false, tastatur: KeyboardType = KeyboardType.Text, f: (String) -> Unit) {
     var t by remember(wert) { mutableStateOf(wert) }
-    OutlinedTextField(t, { t = it; f(it) }, Modifier.fillMaxWidth(), label = { Text(titel) }, singleLine = !mehrzeilig, minLines = if (mehrzeilig) 3 else 1,
+    OutlinedTextField(t, { t = it; f(it) }, Modifier.fillMaxWidth().zugangsFeld(titel, geheim) { t = it; f(it) }, label = { Text(titel) }, singleLine = !mehrzeilig, minLines = if (mehrzeilig) 3 else 1,
         visualTransformation = if (geheim) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (geheim) KeyboardType.Password else tastatur))
 }
@@ -365,8 +365,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mitteilungen() {
             FlurfunkAuswertung()
         }
     }
-    gruppe("System") {
+    gruppe("System", "App-Sperre: Beim Öffnen fragt Android nach Fingerabdruck, Gesicht oder der Displaysperre. Ohne eingerichtete Displaysperre bleibt die App offen.") {
         val c = LocalContext.current
+        Schalter("App sperren", x.appSperre) { an -> e { it.copy(appSperre = an) } }
         FilledTonalButton({ c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)) }) { Text("Mitteilungen in Android einstellen") }
     }
 }

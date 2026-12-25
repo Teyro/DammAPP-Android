@@ -181,7 +181,7 @@ fun AssistentSeite() {
 
 @Composable private fun Eingabe(titel: String, wert: String, geheim: Boolean = false, tastatur: KeyboardType = KeyboardType.Text, f: (String) -> Unit) {
     var t by remember(wert) { mutableStateOf(wert) }
-    OutlinedTextField(t, { t = it; f(it) }, Modifier.fillMaxWidth(), label = { Text(titel) }, singleLine = true,
+    OutlinedTextField(t, { t = it; f(it) }, Modifier.fillMaxWidth().zugangsFeld(titel, geheim) { t = it; f(it) }, label = { Text(titel) }, singleLine = true,
         visualTransformation = if (geheim) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (geheim) KeyboardType.Password else tastatur))
 }

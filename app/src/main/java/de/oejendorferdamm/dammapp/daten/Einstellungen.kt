@@ -97,6 +97,8 @@ data class Einstellungen(
     val kachelAus: List<String> = emptyList(),
     /** Material You: Farben aus dem Hintergrundbild (Android 12+); aus = DammAPP-Blau */
     val dynamischeFarben: Boolean = true,
+    /** App-Sperre: beim Zurückkommen Fingerabdruck/Gesicht bzw. Displaysperre verlangen */
+    val appSperre: Boolean = false,
 ) {
     /** Name, unter dem man in Untis steht */
     val untisName get() = untisKuerzel.ifEmpty { kuerzel.ifEmpty { untisBenutzer } }

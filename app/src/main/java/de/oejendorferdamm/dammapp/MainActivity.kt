@@ -1,7 +1,11 @@
 package de.oejendorferdamm.dammapp
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,6 +18,8 @@ import de.oejendorferdamm.dammapp.daten.Kern
 import de.oejendorferdamm.dammapp.hintergrund.Hintergrund
 import de.oejendorferdamm.dammapp.ui.App
 import de.oejendorferdamm.dammapp.ui.Bereich
+import de.oejendorferdamm.dammapp.ui.SperrBildschirm
+import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -24,6 +30,44 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { Kern.aktualisieren() }
     }
 
+    /** App-Sperre: gesperrt nach dem Start und jedes Mal, wenn die App im Hintergrund war */
+    private val gesperrt = mutableStateOf(false)
+    private var pruefungLaeuft = false
+    private val displaysperre = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        pruefungLaeuft = false
+        if (it.resultCode == RESULT_OK) gesperrt.value = false
+    }
+
+    private fun entsperren() {
+        if (pruefungLaeuft) return
+        val km = getSystemService(KeyguardManager::class.java)
+        // ohne Displaysperre gibt es nichts zu prüfen – dann nicht aussperren
+        if (km == null || !km.isDeviceSecure) { gesperrt.value = false; return }
+        pruefungLaeuft = true
+        if (Build.VERSION.SDK_INT >= 30) {
+            BiometricPrompt.Builder(this).setTitle("DammAPP entsperren")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { pruefungLaeuft = false; gesperrt.value = false }
+                    override fun onAuthenticationError(code: Int, text: CharSequence) { pruefungLaeuft = false }
+                })
+        } else {
+            @Suppress("DEPRECATION")
+            val i = km.createConfirmDeviceCredentialIntent("DammAPP entsperren", null)
+            if (i == null) { pruefungLaeuft = false; gesperrt.value = false } else displaysperre.launch(i)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("gesperrt", gesperrt.value)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Kern.einstellungen.appSperre && !pruefungLaeuft && !Kern.vorschau && !isChangingConfigurations) gesperrt.value = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -31,7 +75,9 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.getBooleanExtra("vorschau", false)) Kern.vorschauDaten()
         if (BuildConfig.DEBUG && intent.getBooleanExtra("assistent", false)) Kern.assistentOffen = true
         ziel.value = Bereich.aus(intent)
-        setContent { App(ziel) }
+        // beim Drehen (neu erzeugt) nicht wieder sperren
+        gesperrt.value = Kern.einstellungen.appSperre && !Kern.vorschau && savedInstanceState?.getBoolean("gesperrt", true) != false
+        setContent { Box { App(ziel); if (gesperrt.value) SperrBildschirm(::entsperren) } }
         val fehlt = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Kern.einstellungen.termine) add(Manifest.permission.READ_CALENDAR)
@@ -44,6 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Kern.vordergrund = true
+        if (gesperrt.value) entsperren()
         lifecycleScope.launch { Kern.aktualisieren() }
     }
 
