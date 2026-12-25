@@ -19,7 +19,6 @@ import de.oejendorferdamm.dammapp.hintergrund.Hintergrund
 import de.oejendorferdamm.dammapp.ui.App
 import de.oejendorferdamm.dammapp.ui.Bereich
 import de.oejendorferdamm.dammapp.ui.SperrBildschirm
-import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -33,6 +32,8 @@ class MainActivity : ComponentActivity() {
     /** App-Sperre: gesperrt nach dem Start und jedes Mal, wenn die App im Hintergrund war */
     private val gesperrt = mutableStateOf(false)
     private var pruefungLaeuft = false
+    /** nur nach echtem Hintergrund von selbst fragen – nach „Abbrechen“ (Displaysperre-Activity) sonst gleich die nächste Abfrage */
+    private var warWeg = false
     private val displaysperre = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         pruefungLaeuft = false
         if (it.resultCode == RESULT_OK) gesperrt.value = false
@@ -65,7 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (Kern.einstellungen.appSperre && !pruefungLaeuft && !Kern.vorschau && !isChangingConfigurations) gesperrt.value = true
+        if (Kern.einstellungen.appSperre && !pruefungLaeuft && !Kern.vorschau && !isChangingConfigurations) { gesperrt.value = true; warWeg = true }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +78,8 @@ class MainActivity : ComponentActivity() {
         ziel.value = Bereich.aus(intent)
         // beim Drehen (neu erzeugt) nicht wieder sperren
         gesperrt.value = Kern.einstellungen.appSperre && !Kern.vorschau && savedInstanceState?.getBoolean("gesperrt", true) != false
-        setContent { Box { App(ziel); if (gesperrt.value) SperrBildschirm(::entsperren) } }
+        // gesperrt: App ganz weg statt nur verdeckt – Dialoge und Blätter lägen sonst über der Sperre
+        setContent { if (gesperrt.value) SperrBildschirm(::entsperren) else App(ziel) }
         val fehlt = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Kern.einstellungen.termine) add(Manifest.permission.READ_CALENDAR)
@@ -90,7 +92,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Kern.vordergrund = true
-        if (gesperrt.value) entsperren()
+        if (gesperrt.value && warWeg) { warWeg = false; entsperren() }
         lifecycleScope.launch { Kern.aktualisieren() }
     }
 

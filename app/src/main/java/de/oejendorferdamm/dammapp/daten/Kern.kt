@@ -507,7 +507,7 @@ object Kern {
                 if (t != null) {
                     aendereGeheim { it.copy(edupool = t) }; aendere { it.copy(aufgaben = true) }
                     edupoolCode = null; meldung = "Mit Edupool verbunden"
-                    moduleLadenIntern(true)
+                    moduleLaden(true)  // mit Sperre – sonst zwei IServ-Anmeldungen gleichzeitig, wenn gerade aktualisiert wird
                     return@withContext
                 }
             }

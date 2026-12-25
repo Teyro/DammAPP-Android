@@ -84,7 +84,10 @@ object Chat {
     suspend fun setzeEigenesBild(c: android.content.Context, id: String, uri: android.net.Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val roh = c.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-            val b = android.graphics.BitmapFactory.decodeByteArray(roh, 0, roh.size)!!
+            // Handyfotos (12+ MP) erst grob verkleinert einlesen – voll dekodiert wären es um die 50 MB
+            val masse = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(roh, 0, roh.size, it) }
+            var stufe = 1; while (maxOf(masse.outWidth, masse.outHeight) / (stufe * 2) >= 512) stufe *= 2
+            val b = android.graphics.BitmapFactory.decodeByteArray(roh, 0, roh.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = stufe })!!
             val f = minOf(1f, 512f / maxOf(b.width, b.height))
             val klein = android.graphics.Bitmap.createScaledBitmap(b, (b.width * f).toInt().coerceAtLeast(1), (b.height * f).toInt().coerceAtLeast(1), true)
             eigeneDatei(id).outputStream().use { klein.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
