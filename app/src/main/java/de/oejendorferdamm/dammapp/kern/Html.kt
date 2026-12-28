@@ -72,7 +72,7 @@ object Html {
 
     /** CSV mit erkanntem Trenner (; Tab ,) und Anführungszeichen */
     fun csv(body: String): List<List<String>> {
-        val zeilen = body.replace("﻿", "").lines().filter { it.isNotBlank() }
+        val zeilen = body.replace("\uFEFF", "").lines().filter { it.isNotBlank() }
         val erste = zeilen.firstOrNull() ?: return emptyList()
         val trenner = listOf(';', '\t', ',').maxByOrNull { c -> erste.count { it == c } } ?: ';'
         return zeilen.map { z ->

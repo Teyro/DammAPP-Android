@@ -141,7 +141,6 @@ object Abwesenheiten {
         return tag > a.von || (tag == a.von && uhr >= grenze)
     }
 
-    /** „12.10.2026“, „12.10.“, „2026-10-12…“ → ISO-Tag */
     /** Spalte mit dem Zeitpunkt der Meldung (IServ: „Erstellt“, „Gemeldet am“, „Erfasst“ …) */
     const val MELDE_SPALTE = "erstellt|gemeldet|erfasst|eingetragen|angelegt|eingegangen|meldezeit|meldung am|created"
 
@@ -162,6 +161,7 @@ object Abwesenheiten {
         return "gemeldet %s, %02d.%02d. um %s Uhr".format(wt, tag.dayOfMonth, tag.monthValue, uhr)
     }
 
+    /** „12.10.2026“, „12.10.“, „2026-10-12…“ → ISO-Tag */
     fun datum(s: String, jahr: Int? = null): String? {
         Html.erster("""(\d{4}-\d{2}-\d{2})""", s)?.let { return it }
         val m = Regex("""(\d{1,2})\.(\d{1,2})\.(\d{2,4})?""").find(s) ?: return null
@@ -191,7 +191,6 @@ object Abwesenheiten {
         return "${t(m.groupValues[1], m.groupValues[2])}–${t(m.groupValues[3], m.groupValues[4])} Uhr"
     }
 
-    /** Ausgegraut? (Name steht in [aus], ohne Groß/Klein und Leerzeichen am Rand) */
     /** Schlüssel für die Zuordnung von Hand */
     fun gruppenSchluessel(a: Abwesenheit) = a.name.trim().lowercase()
     const val OHNE_ZUORDNUNG = "Ohne Zuordnung"
@@ -210,6 +209,7 @@ object Abwesenheiten {
             .map { (g, e) -> g to e.sortedBy { it.name.lowercase() } }
     }
 
+    /** Ausgegraut? (Name steht in [aus], ohne Groß/Klein und Leerzeichen am Rand) */
     fun ausgegraut(a: Abwesenheit, aus: List<String>) = aus.any { it.trim().equals(a.name.trim(), ignoreCase = true) }
 
     /** Personen in einer Plan-Zeile: „Wa+Hoff (8:30-12:15)“ = 2 */

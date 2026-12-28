@@ -43,6 +43,13 @@ class BrowserTest {
 
     @After fun stop() = s.close()
 
+    /** Vertretungsplan-Ordner: WebDAV-Methode samt Inhalt muss wirklich ankommen */
+    @Test fun propfind() {
+        val a = de.oejendorferdamm.dammapp.kern.Netz.anfrage("$basis/ordner?x", "PROPFIND", mapOf("Depth" to "1"), "<d:propfind/>".toByteArray())
+        assertEquals(200, a.status)
+        assertTrue(a.text.startsWith("PROPFIND x"))
+    }
+
     @Test fun weiterleitungenUndCookies() {
         val b = Browser()
         val a = b.anfrage("$basis/login", "POST", koerper = "user=x".toByteArray(), inhaltTyp = "application/x-www-form-urlencoded")

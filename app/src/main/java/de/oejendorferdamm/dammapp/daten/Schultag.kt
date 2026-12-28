@@ -51,6 +51,8 @@ object Schultag {
         val naechster = Stundenplan.wechsel(bloecke).firstOrNull { it.isAfter(jetzt) }
         val pi = PendingIntent.getBroadcast(c, 1, Intent(c, Empfaenger::class.java).setAction("weiter"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         if (naechster != null) am.setAndAllowWhileIdle(AlarmManager.RTC, naechster.atZone(Zeit.zone).toInstant().toEpochMilli() + 2000, pi) else am.cancel(pi)
+        // alte Erinnerungen weg: die Nummern verschieben sich im Lauf des Tages, sonst meldet sich dieselbe Aufsicht doppelt
+        for (n in 10..19) am.cancel(PendingIntent.getBroadcast(c, n, Intent(c, Empfaenger::class.java).setAction("aufsicht"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         if (Kern.einstellungen.aufsichtErinnern) {
             bloecke.filter { it.art == Block.Art.AUFSICHT && it.von.minusMinutes(5).isAfter(jetzt) }.forEachIndexed { i, b ->
                 val p = PendingIntent.getBroadcast(c, 10 + i, Intent(c, Empfaenger::class.java).setAction("aufsicht").putExtra("titel", b.name).putExtra("text", b.text),

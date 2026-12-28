@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import de.oejendorferdamm.dammapp.daten.Kern
 import de.oejendorferdamm.dammapp.daten.Melder
 import de.oejendorferdamm.dammapp.kern.Aufgaben
@@ -49,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -145,10 +148,12 @@ object Chat {
                 val m = anmelden() ?: return
                 ausSpeicher(m.ich)
                 laedt = raeume.isEmpty()
-                val j = withContext(Dispatchers.IO) { m.sync(weiter, if (weiter.isEmpty()) 0 else 25_000) }
+                val j = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { m.sync(weiter, if (weiter.isEmpty()) 0 else 25_000) }
                 Matrix.direkt(j)?.let { direkt = it }
                 val (r, w) = Matrix.einarbeiten(j, raeume, m.ich, direkt)
                 raeume = r; weiter = w; fehler = ""; laedt = false
+                // schon im offenen Chat gesehen – nicht später noch einmal als Mitteilung
+                if (Kern.vordergrund) Kern.ablage.text("chatWeiter", w)
                 profileNachladen(m)
                 sichern()
             } catch (e: Matrix.AnmeldeFehler) {
@@ -157,6 +162,7 @@ object Chat {
                 matrix = null; weiter = ""; Kern.aendereGeheim { it.copy(matrix = "") }; java.io.File(ordner, "raeume.json").delete()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
+                kotlin.coroutines.coroutineContext.ensureActive()
                 fehler = de.oejendorferdamm.dammapp.kern.Netz.fehlerText(e, "Chat nicht erreichbar"); laedt = false; delay(10_000)
             }
         }
@@ -359,7 +365,14 @@ fun ChatSeite(zurueck: () -> Unit) {
     var suche by remember { mutableStateOf("") }
     var menue by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { Melder.chatGelesen(Kern.ablage); try { Chat.schleife() } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { Chat.sichern(sofort = true) } } }
+    val leben = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(Unit) {
+        var beendet = false // gibt die Schleife selbst auf (Anmeldung abgelehnt), nicht bei jedem Zurückkommen neu anmelden – Kontosperre
+        leben.repeatOnLifecycle(Lifecycle.State.STARTED) { // im Hintergrund kein Dauerabruf (Akku)
+            Melder.chatGelesen(Kern.ablage)
+            if (!beendet) try { Chat.schleife(); beendet = true } finally { withContext(kotlinx.coroutines.NonCancellable) { Chat.sichern(sofort = true) } }
+        }
+    }
     BackHandler(offen != null || neu) { if (offen != null) offen = null else neu = false }
     offen?.let { id -> ChatRaum(id, wechseln = { offen = it }) { offen = null }; return }
     if (neu) { NeuerChat({ neu = false }) { neu = false; offen = it }; return }

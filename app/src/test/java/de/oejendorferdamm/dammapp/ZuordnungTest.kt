@@ -28,6 +28,9 @@ class ZuordnungTest {
         val ios = """{ "gruppen" : [ "Lehrkräfte", "2b" ], "personen" : { "mia muster" : "2b" } }"""
         assertEquals(Zuordnung(listOf("Lehrkräfte", "2b"), mapOf("mia muster" to "2b")), Zuordnung.lesen(ios.toByteArray()))
         assertEquals(n, Zuordnung.lesen(Zuordnung.daten(n)))
+        // kaputte Datei darf nicht als „fehlt“ gelten – sonst wird die Tabelle der Schule überschrieben
+        assertTrue(runCatching { Zuordnung.lesen("<html>".toByteArray()) }.isFailure)
+        assertTrue(runCatching { de.oejendorferdamm.dammapp.kern.Kuerzel.lesen("<html>".toByteArray()) }.isFailure)
     }
 
     @Test fun reihenfolgeDerListe() {

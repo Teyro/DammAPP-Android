@@ -101,8 +101,9 @@ object Kern {
         assistentOffen = !app.getSharedPreferences("assistent", Context.MODE_PRIVATE).getBoolean("fertig1", false)
     }
 
-    fun aendere(f: (Einstellungen) -> Einstellungen) { einstellungen = f(einstellungen); if (!vorschau) ablage.speichern(einstellungen) }
-    fun aendereGeheim(f: (Geheimnisse) -> Geheimnisse) { geheim = f(geheim); ablage.speichern(geheim) }
+    // gesperrt: Oberfläche und Hintergrund ändern gleichzeitig – sonst geht eine der Änderungen verloren
+    @Synchronized fun aendere(f: (Einstellungen) -> Einstellungen) { einstellungen = f(einstellungen); if (!vorschau) ablage.speichern(einstellungen) }
+    @Synchronized fun aendereGeheim(f: (Geheimnisse) -> Geheimnisse) { geheim = f(geheim); ablage.speichern(geheim) }
 
     // MARK: Abgeleitetes
 
@@ -213,6 +214,9 @@ object Kern {
     val farbenPersonen: Map<String, String> get() = Aufgaben.MEDIEN_VORGABE + personenFarben + einstellungen.eigeneFarben
     private var untisSuche: de.oejendorferdamm.dammapp.kern.UntisSuche? = null
     private var sicherungText: String? = null
+        get() = field?.takeIf { System.currentTimeMillis() - sicherungAm < 3_600_000L } // täglich neu erzeugt – nicht tagelang den alten Stand behalten
+        set(w) { field = w; sicherungAm = System.currentTimeMillis() }
+    private var sicherungAm = 0L
 
     val ichAlsElement get() = einstellungen.untisName.takeIf { it.isNotEmpty() }?.let { de.oejendorferdamm.dammapp.kern.UntisElement(2, it, "Mein Stundenplan") }
     fun favorit(e: de.oejendorferdamm.dammapp.kern.UntisElement) = untisFavoriten.any { it.id == e.id }
@@ -481,8 +485,10 @@ object Kern {
             // Rangfolge: von Hand Eingetragenes bleibt, Untis füllt freie Stunden und pflegt nur seine eigenen Einträge
             val neu = Untis.unterricht(st, e.schulzeiten)
             val vorher = ablage.lies<List<Unterricht>>("untisUnterricht") ?: emptyList()
-            val zusammen = UntisSicherung.zusammenfuehren(e.unterricht, neu, vorher)
-            if (neu.isNotEmpty() && zusammen.map { it.copy(id = "") } != e.unterricht.map { it.copy(id = "") }) aendere { it.copy(unterricht = zusammen) }
+            if (neu.isNotEmpty()) aendere { x ->
+                val zusammen = UntisSicherung.zusammenfuehren(x.unterricht, neu, vorher)
+                if (zusammen.map { it.copy(id = "") } == x.unterricht.map { it.copy(id = "") }) x else x.copy(unterricht = zusammen)
+            }
             ablage.schreib("untisUnterricht", neu)
         }
     }

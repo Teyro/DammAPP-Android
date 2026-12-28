@@ -54,7 +54,8 @@ data class Zuordnung(val gruppen: List<String> = VORGABE, val personen: Map<Stri
         }.bereinigt()
 
         private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
-        fun lesen(b: ByteArray): Zuordnung? = runCatching { json.decodeFromString(serializer(), b.decodeToString()) }.getOrNull()
+        /** Wirft bei unlesbarem Inhalt (null = leere Datei) – sonst überschriebe der eigene Stand die Gruppen der Schule */
+        fun lesen(b: ByteArray): Zuordnung? = if (b.isEmpty()) null else json.decodeFromString(serializer(), b.decodeToString())
         fun daten(z: Zuordnung): ByteArray = json.encodeToString(serializer(), z.copy(personen = z.personen.toSortedMap())).toByteArray()
     }
 }

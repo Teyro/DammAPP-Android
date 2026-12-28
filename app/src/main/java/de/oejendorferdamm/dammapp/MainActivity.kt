@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.getBooleanExtra("vorschau", false)) Kern.vorschauDaten()
         if (BuildConfig.DEBUG && intent.getBooleanExtra("assistent", false)) Kern.assistentOffen = true
         ziel.value = Bereich.aus(intent)
+        warWeg = savedInstanceState == null // frisch gestartet: gleich nach Fingerabdruck/Code fragen (wie auf dem iPhone)
         // beim Drehen (neu erzeugt) nicht wieder sperren
         gesperrt.value = Kern.einstellungen.appSperre && !Kern.vorschau && savedInstanceState?.getBoolean("gesperrt", true) != false
         // gesperrt: App ganz weg statt nur verdeckt – Dialoge und Blätter lägen sonst über der Sperre

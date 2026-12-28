@@ -60,6 +60,7 @@ object Kuerzel {
         if (ersterAbgleich) lokal + nextcloud else nextcloud
 
     private val json = Json { prettyPrint = true }
-    fun lesen(b: ByteArray): Map<String, String> = runCatching { json.decodeFromString(kotlinx.serialization.serializer<Map<String, String>>(), b.decodeToString()) }.getOrDefault(emptyMap())
+    /** Wirft bei unlesbarem Inhalt – als „leer“ gelesen, würde die nächste Änderung die Tabelle der Schule überschreiben */
+    fun lesen(b: ByteArray): Map<String, String> = if (b.isEmpty()) emptyMap() else json.decodeFromString(kotlinx.serialization.serializer<Map<String, String>>(), b.decodeToString())
     fun daten(t: Map<String, String>): ByteArray = json.encodeToString(kotlinx.serialization.serializer<Map<String, String>>(), t.toSortedMap()).toByteArray()
 }

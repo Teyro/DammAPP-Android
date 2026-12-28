@@ -244,7 +244,9 @@ class Matrix(val token: String, /** eigene Matrix-ID (@benutzer:server) */ val i
             r.method(methode, koerper?.toString()?.toRequestBody("application/json".toMediaType()))
             netz.newBuilder().readTimeout(frist, TimeUnit.SECONDS).build().newCall(r.build()).execute().use { a ->
                 val j = runCatching { JSONObject(a.body?.string() ?: "") }.getOrDefault(JSONObject())
-                if (a.code == 401 || a.code == 403) throw AnmeldeFehler()
+                // 403 mit Token = in diesem Raum nicht erlaubt, die Anmeldung gilt weiter
+                if (a.code == 401 || (a.code == 403 && token == null)) throw AnmeldeFehler()
+                if (a.code == 403) throw Exception("Das ist in diesem Chat nicht erlaubt.")
                 if (a.code !in 200..299) throw Exception("Chat-Server antwortet nicht (HTTP ${a.code})" + j.optString("error").let { if (it.isEmpty()) "." else ": $it." })
                 return j
             }

@@ -2,14 +2,15 @@
 
 package de.oejendorferdamm.dammapp.kern
 
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -142,18 +143,17 @@ object Netz {
     fun anfrage(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null, zeit: Int = 20_000): Antwort = mitWiederholung { anfrageEinmal(url, methode, kopf, koerper, zeit) }
 
     private fun anfrageEinmal(url: String, methode: String, kopf: Map<String, String>, koerper: ByteArray?, zeit: Int): Antwort {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = methode
-        c.connectTimeout = zeit; c.readTimeout = zeit
-        c.setRequestProperty("User-Agent", UA)
-        kopf.forEach { (k, v) -> c.setRequestProperty(k, v) }
-        if (koerper != null) { c.doOutput = true; c.outputStream.use { it.write(koerper) } }
-        try {
-            val s = c.responseCode
-            val b = (if (s >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
-            return Antwort(String(b, Charsets.UTF_8), s, b)
-        } finally { c.disconnect() }
+        // OkHttp: HttpURLConnection lehnt WebDAV-Methoden (PROPFIND) ab – der Vertretungsplan ließ sich damit nie laden
+        val r = okhttp3.Request.Builder().url(url.toHttpUrlOrNull() ?: throw java.io.IOException("Ungültige Adresse: $url")).header("User-Agent", UA)
+        kopf.forEach { (k, v) -> r.header(k, v) }
+        r.method(methode, (koerper ?: if (methode == "POST" || methode == "PUT") ByteArray(0) else null)?.toRequestBody())
+        client.newBuilder().connectTimeout(zeit.toLong(), TimeUnit.MILLISECONDS).readTimeout(zeit.toLong(), TimeUnit.MILLISECONDS).build()
+            .newCall(r.build()).execute().use { a ->
+                val b = a.body?.bytes() ?: ByteArray(0)
+                return Antwort(String(b, Charsets.UTF_8), a.code, b)
+            }
     }
+    private val client by lazy { okhttp3.OkHttpClient() }
 
     /** JSON (Objekt oder Liste); Fehlerstatus → Ausnahme */
     fun json(url: String, methode: String = "GET", kopf: Map<String, String> = emptyMap(), koerper: ByteArray? = null): Any? {
