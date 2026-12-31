@@ -18,4 +18,10 @@ for b in vertretung stundenplan mensa abwesend stoerungen aufgaben einstellungen
 adb shell am start -S -W -n $P/.MainActivity --ez vorschau true --ez assistent true >/dev/null; foto assistent_1 6
 adb shell input tap 540 2250; foto assistent_2 3
 adb shell input tap 540 2250; foto assistent_3 3
+# Darf keine Verbindung zum Google-Schriftdienst halten (sonst beendet Android die App bei dessen Neustart mit)
+: > fehler.txt
+adb shell am force-stop de.oejendorferdamm.dammapp; adb shell monkey -p de.oejendorferdamm.dammapp -c android.intent.category.LAUNCHER 1
+for i in $(seq 15); do adb shell dumpsys activity providers | awk '/^ *[*] ContentProviderRecord/{d=/FontsProvider/} d && /de.oejendorferdamm.dammapp\//{print "SCHRIFTDIENST", $0}'; sleep 0.7; done | sort -u | tee -a fehler.txt
+adb shell pidof de.oejendorferdamm.dammapp || echo "App läuft bei der Schriftdienst-Prüfung nicht" >> fehler.txt
 adb logcat -d > logcat.txt
+! grep . fehler.txt
