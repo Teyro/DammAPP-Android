@@ -186,7 +186,19 @@ object Chat {
     fun listenName(r: Matrix.Raum) = if (r.titel.isEmpty() && r.gegenueber.isNotEmpty()) name(r.gegenueber, r) else r.name
     fun listenBild(r: Matrix.Raum): String = r.gegenueber.takeIf { it.isNotEmpty() }?.let { eigenesBild(it) } ?: r.avatar.ifEmpty { r.gegenueber.ifEmpty { r.einlader }.let { if (it.isEmpty()) "" else bild(it, r) } }
 
-    private val bilder = android.util.LruCache<String, ImageBitmap>(80)
+    // nach Speicherbedarf begrenzt (KB), nicht nach Anzahl: einzelne Fotos sind hundertmal so groß wie ein Profilbild
+    private val bilder = object : android.util.LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height / 256 + 1
+    }
+
+    /** Liefert der Server keine Vorschau, kommt das ganze Foto – dann verkleinert einlesen (12 MP wären sonst ~50 MB) */
+    private fun dekodiere(d: ByteArray, groesse: Int): android.graphics.Bitmap? {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size, o)
+        val ziel = if (groesse > 0) groesse else 2048
+        var stufe = 1; while (maxOf(o.outWidth, o.outHeight) / (stufe * 2) >= ziel) stufe *= 2
+        return android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = stufe })
+    }
 
     /** Profil-/Vorschaubild (angemeldet geladen, im Speicher gemerkt) */
     suspend fun bild(mxc: String, groesse: Int): ImageBitmap? {
@@ -201,7 +213,7 @@ object Chat {
         if (!(groesse > 0 && datei.exists()) && matrix == null) return null
         val r = withContext(Dispatchers.IO) { runCatching {
             val d = if (groesse > 0 && datei.exists()) datei.readBytes() else matrix!!.medien(mxc, groesse).also { if (groesse > 0) datei.writeBytes(it) }
-            android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap() ?: throw Exception("kein lesbares Bild (${d.size} Bytes)")
+            dekodiere(d, groesse)?.asImageBitmap() ?: throw Exception("kein lesbares Bild (${d.size} Bytes)")
         } }
         val b = r.getOrElse { bildFehler[mxc] = it.message ?: "Fehler"; return null }
         bildFehler.remove(mxc)
