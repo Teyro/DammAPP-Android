@@ -73,8 +73,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Kern.init(this)
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("vorschau", false)) Kern.vorschauDaten()
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("assistent", false)) Kern.assistentOffen = true
+        if (BuildConfig.TESTEINSTIEGE && intent.getBooleanExtra("vorschau", false)) Kern.vorschauDaten()
+        if (BuildConfig.TESTEINSTIEGE && intent.getBooleanExtra("assistent", false)) Kern.assistentOffen = true
         ziel.value = Bereich.aus(intent)
         warWeg = savedInstanceState == null // frisch gestartet: gleich nach Fingerabdruck/Code fragen (wie auf dem iPhone)
         // beim Drehen (neu erzeugt) nicht wieder sperren

@@ -1,0 +1,90 @@
+name: Prüfung (R8 + Oberfläche)
+
+# Baut die Release-gleiche, mit R8 geschrumpfte Variante (VARIANTE), klickt die vorhandenen Oberflächen-Tests auf
+# Android 8 (alte CTOUCH) und Android 14 durch und schlägt bei jedem Absturz der App fehl. Ergebnisse (Screenshots,
+# Logcat, APK-Größe) landen im Zweig „pruefung-ergebnis“ (Artefakt-Speicher ist voll). Auslöser: Push auf „pruefung“.
+on:
+  push:
+    branches: [pruefung]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VARIANTE: pruefung
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Bauen und Unit-Tests
+        run: |
+          V="$(echo ${VARIANTE:0:1} | tr a-z A-Z)${VARIANTE:1}"
+          ./gradlew testDebugUnitTest assemble$V assembleRelease
+          mkdir -p ergebnis
+          ls -l app/build/outputs/apk/release/*.apk app/build/outputs/apk/$VARIANTE/*.apk | awk '{printf "%.2f MB %s\n",$5/1048576,$9}' | tee ergebnis/groesse.txt
+          cp app/build/outputs/apk/$VARIANTE/*.apk pruef.apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Platz schaffen
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+      - name: Emulator, Oberflächentest
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          # Android 8 startet nur mit den Standard-Optionen (eigene Optionen/Kamera → Boot-Timeout)
+          emulator-options: ${{ matrix.api >= 30 && '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated' || '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim' }}
+          script: |
+            adb shell settings put secure immersive_mode_confirmations confirmed || true
+            for i in 1 2 3; do adb shell dumpsys window | grep -q -E "Application Error|Application Not Responding" && adb shell input keyevent KEYCODE_BACK; sleep 2; done
+            adb shell input keyevent KEYCODE_HOME; sleep 2
+            adb logcat -c || true
+            bash scripts/bilder.sh pruef.apk || echo "Bilder-Durchlauf mit Fehler beendet" >> ergebnis/fehler.txt
+            cat fehler.txt >> ergebnis/bilder.txt; cp -r bilder ergebnis/
+            adb logcat -d > ergebnis/logcat.txt
+      - name: Abstürze suchen
+        run: |
+          if grep -A3 "FATAL EXCEPTION" ergebnis/logcat.txt | grep -q "Process: de.oejendorferdamm"; then
+            grep -A40 "FATAL EXCEPTION" ergebnis/logcat.txt | head -80 | tee -a ergebnis/fehler.txt
+            echo "ABSTURZ" >> ergebnis/fehler.txt
+          fi
+          if grep -E "ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError|Resources\$NotFoundException" ergebnis/logcat.txt | grep -q "oejendorferdamm\|herohan\|serenegiant"; then
+            grep -E "ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|NoClassDefFoundError|Resources\$NotFoundException" ergebnis/logcat.txt | head -20 | tee -a ergebnis/fehler.txt
+            echo "R8-VERDACHT" >> ergebnis/fehler.txt
+          fi
+          cat ergebnis/fehler.txt 2>/dev/null || echo "keine Abstürze"
+      - name: Ergebnis in Zweig pruefung-ergebnis
+        if: always()
+        run: |
+          mkdir -p ergebnis && cp -r screenshots ergebnis/ 2>/dev/null || true
+          cp -r ergebnis /tmp/e
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          for i in 1 2 3 4 5; do
+            if git fetch -q origin pruefung-ergebnis; then git checkout -qf -B pruefung-ergebnis FETCH_HEAD; else git checkout -qf --orphan pruefung-ergebnis && git rm -rqf . ; fi
+            git clean -fdxq; rm -rf api${{ matrix.api }}; mkdir -p api${{ matrix.api }} && cp -r /tmp/e/. api${{ matrix.api }}/
+            git add -A && git commit -qm "Prüfung API ${{ matrix.api }} ${GITHUB_SHA::7}" || exit 0
+            git push -q origin HEAD:pruefung-ergebnis && break
+            sleep $((RANDOM % 10 + 3))
+          done
+      - name: Ergebnis
+        run: test ! -f /tmp/e/fehler.txt && test -s /tmp/e/logcat.txt

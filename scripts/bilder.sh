@@ -1,9 +1,9 @@
 #!/bin/bash
-# Bildschirmfotos mit Beispieldaten (nur Debug-Version): Start hell/dunkel, Bereiche, Einstellungen
+# Bildschirmfotos mit Beispieldaten (nur Debug- und Prüf-Version; Aufruf: bilder.sh [apk]): Start hell/dunkel, Bereiche, Einstellungen
 set -x
 mkdir -p bilder
 P=de.oejendorferdamm.dammapp
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r "${1:-app/build/outputs/apk/debug/app-debug.apk}"
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS || true
 foto() { sleep "${2:-5}"; adb exec-out screencap -p > "bilder/$1.png"; }
 start() { adb shell am start -S -W -n $P/.MainActivity --ez vorschau true ${1:+-d "$1"} >/dev/null; }
